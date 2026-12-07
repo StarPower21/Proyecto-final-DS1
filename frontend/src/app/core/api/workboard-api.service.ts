@@ -39,6 +39,16 @@ export class WorkboardApiService {
     return this.http.post(`${this.base}/auth/logout`, {}, { headers: this.headers() });
   }
 
+  usuarioActual() {
+  return this.http.get<{
+    id: number;
+    nombre: string;
+    email: string;
+  }>(`${this.base}/auth/yo`, {
+    headers: this.headers(),
+  });
+}
+
   misTableros(archivados = false) {
     return this.http.get(`${this.base}/tableros`, {
       headers: this.headers(),
@@ -64,6 +74,14 @@ export class WorkboardApiService {
   archivarTablero(id: number) {
     return this.http.patch(`${this.base}/tableros/${id}/archivar`, {}, { headers: this.headers() });
   }
+
+  restaurarTablero(id: number) {
+  return this.http.patch(
+    `${this.base}/tableros/${id}/restaurar`,
+    {},
+    { headers: this.headers() }
+  );
+}
 
   invitarMiembro(tableroId: number, email: string, rol: RolMiembro) {
     return this.http.post(

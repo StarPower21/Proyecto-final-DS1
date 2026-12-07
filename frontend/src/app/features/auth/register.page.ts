@@ -57,10 +57,15 @@ export class RegisterPage {
   email = '';
   password = '';
   confirm = '';
+  private enviando = false;
   readonly error = signal<string | null>(null);
 
-  submit(): void {
-    const result = this.store.registrar(this.nombre, this.email, this.password, this.confirm);
+  async submit(): Promise<void> {
+    if (this.enviando) return;
+    this.enviando = true;
+    this.error.set(null);
+    const result = await this.store.registrar(this.nombre, this.email, this.password, this.confirm);
+    this.enviando = false;
     if (!result.ok) {
       this.error.set(result.error);
       return;

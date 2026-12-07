@@ -1,3 +1,4 @@
+
 import { TypeOrmModuleOptions } from '@nestjs/typeorm';
 
 export const databaseConfig = (): TypeOrmModuleOptions => ({
@@ -7,7 +8,13 @@ export const databaseConfig = (): TypeOrmModuleOptions => ({
   username: process.env.DB_USER ?? 'postgres',
   password: process.env.DB_PASSWORD ?? '',
   database: process.env.DB_NAME ?? 'workboard_bd',
+
+  // Conexión segura con Neon.
+  ssl: (process.env.DB_SSL ?? 'false').toLowerCase() === 'true',
+
+  // Carga automática de las entidades.
   autoLoadEntities: true,
-  // Crea/actualiza las tablas automáticamente en desarrollo. Desactivar (DB_SYNC=false) en producción.
-  synchronize: (process.env.DB_SYNC ?? 'true').toLowerCase() === 'true',
+
+  // Sincronización de tablas durante el desarrollo.
+  synchronize: (process.env.DB_SYNC ?? 'false').toLowerCase() === 'true',
 });

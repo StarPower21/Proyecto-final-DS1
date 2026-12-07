@@ -38,7 +38,7 @@ import { WorkboardStore } from '../../core/workboard.store';
           <a routerLink="/registro">Regístrate</a>
         </p>
         <p class="field-hint" style="margin-top:0.85rem;text-align:center">
-          Demo: laura.gomez&#64;ejemplo.com / demo1234 (mín. 8 caracteres).
+          La contraseña debe tener al menos 8 caracteres.
         </p>
       </div>
     </div>
@@ -48,12 +48,17 @@ export class LoginPage {
   private readonly store = inject(WorkboardStore);
   private readonly router = inject(Router);
 
-  email = 'laura.gomez@ejemplo.com';
-  password = 'demo1234';
+  email = '';
+  password = '';
+  private enviando = false;
   readonly error = signal<string | null>(null);
 
-  submit(): void {
-    const result = this.store.iniciarSesion(this.email, this.password);
+  async submit(): Promise<void> {
+    if (this.enviando) return;
+    this.enviando = true;
+    this.error.set(null);
+    const result = await this.store.iniciarSesion(this.email, this.password);
+    this.enviando = false;
     if (!result.ok) {
       this.error.set(result.error);
       return;

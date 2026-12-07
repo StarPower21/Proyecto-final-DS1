@@ -1,4 +1,4 @@
-import { Component, computed, inject, signal } from '@angular/core';
+import { Component, OnInit, computed, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
 import { ROL_LABEL, RolMiembro, Tablero } from '../../core/models';
@@ -10,13 +10,20 @@ import { Avatar } from '../../shared/avatar';
   selector: 'app-boards-page',
   standalone: true,
   imports: [AppHeader, RouterLink, FormsModule, Avatar],
+  styles: [`
+    .board-wrap { position: relative; min-width: 0; display: grid; }
+    .board-menu-trigger { position: absolute; top: 16px; right: 16px; z-index: 2; }
+    .board-menu { position: absolute; top: 48px; right: 16px; z-index: 10; background: white; border: 1px solid #d1d5db; border-radius: 8px; padding: 4px; box-shadow: 0 4px 12px #0002; }
+    .board-menu button { display: block; width: 100%; text-align: left; padding: 9px 12px; background: transparent; border: 0; cursor: pointer; color: #1f2937; }
+    .board-menu button:hover { background: #f3f4f6; }
+  `],
   template: `
     <div class="app-shell">
       <app-header />
-      <main class="page">
+      <main class="page" (click)="menuId.set(null)" (keydown.escape)="menuId.set(null)">
         <div class="page-head">
           <h1>Mis tableros</h1>
-          <button type="button" class="btn btn-primary" (click)="abrirCrear()">+ Crear tablero</button>
+          <button type="button" class="btn btn-primary" [disabled]="cargando() || gestionando() || creando()" (click)="abrirCrear()">+ Crear tablero</button>
         </div>
 
         <div class="tabs">
@@ -28,19 +35,23 @@ import { Avatar } from '../../shared/avatar';
           </button>
         </div>
 
+        @if (store.errorTableros(); as mensaje) {
+          <p class="form-error">{{ mensaje }}</p>
+        }
+        @if (cargando()) { <p role="status">Cargando tableros...</p> }
         <div class="boards-grid">
           @if (tab() === 'activos') {
-            <button type="button" class="board-card-create" (click)="abrirCrear()">
+            <button type="button" class="board-card-create" [disabled]="cargando() || gestionando() || creando()" (click)="abrirCrear()">
               <span style="font-size:1.4rem">+</span>
               Crear tablero
             </button>
           }
 
           @for (tablero of visibles(); track tablero.id) {
-            <a class="board-card" [routerLink]="['/tableros', tablero.id]">
+            <div class="board-wrap"><a class="board-card" [routerLink]="tablero.archivado ? null : ['/tableros', tablero.id]">
               <div class="board-card-top">
                 <h3>{{ tablero.nombre }}</h3>
-                <span class="icon-btn" aria-hidden="true">⋯</span>
+                <span class="icon-btn" aria-hidden="true" style="visibility:hidden">⋯</span>
               </div>
               <span class="role-badge" [class]="rol(tablero)">Tu rol: {{ rolLabel(tablero) }}</span>
               <div class="wb-avatar-stack">
@@ -51,6 +62,20 @@ import { Avatar } from '../../shared/avatar';
                 }
               </div>
             </a>
+            @if (rol(tablero) === 'admin') {
+              <button type="button" class="icon-btn board-menu-trigger" aria-label="Opciones del tablero" [attr.aria-expanded]="menuId() === tablero.id" [disabled]="gestionando()" (click)="abrirMenu($event, tablero.id)">⋯</button>
+              @if (menuId() === tablero.id) {
+                <div class="board-menu" (click)="$event.stopPropagation()">
+                  @if (tablero.archivado) {
+                    <button type="button" (click)="gestionar(tablero, 'restaurar')">Restaurar tablero</button>
+                  } @else {
+                    <button type="button" (click)="gestionar(tablero, 'renombrar')">Renombrar</button>
+                    <button type="button" (click)="gestionar(tablero, 'archivar')">Archivar tablero</button>
+                  }
+                </div>
+              }
+            }
+            </div>
           }
         </div>
       </main>
@@ -69,15 +94,15 @@ import { Avatar } from '../../shared/avatar';
               <input
                 id="nombreTablero"
                 name="nombreTablero"
-                [(ngModel)]="nombreNuevo"
+                [(ngModel)]="nombreNuevo" [disabled]="creando()" maxlength="100"
                 placeholder="Ej. Proyecto Final DS1"
                 autofocus
               />
               <p class="field-hint">Serás el administrador del tablero. Podrás invitar miembros después.</p>
             </div>
             <div class="modal-actions">
-              <button type="button" class="btn btn-secondary" (click)="cerrarCrear()">Cancelar</button>
-              <button type="submit" class="btn btn-primary" [disabled]="!nombreNuevo.trim()">Crear</button>
+              <button type="button" class="btn btn-secondary" [disabled]="creando()" (click)="cerrarCrear()">Cancelar</button>
+              <button type="submit" class="btn btn-primary" [disabled]="!nombreNuevo.trim() || creando()">{{ creando() ? 'Creando...' : 'Crear' }}</button>
             </div>
           </form>
         </div>
@@ -85,11 +110,45 @@ import { Avatar } from '../../shared/avatar';
     }
   `,
 })
-export class BoardsPage {
+export class BoardsPage implements OnInit {
   readonly store = inject(WorkboardStore);
   readonly tab = signal<'activos' | 'archivados'>('activos');
   readonly mostrarCrear = signal(false);
   nombreNuevo = '';
+  readonly creando = signal(false);
+  readonly menuId = signal<number | null>(null);
+  readonly gestionando = signal(false);
+
+  abrirMenu(event: MouseEvent, id: number): void {
+    event.stopPropagation();
+    this.menuId.update(actual => actual === id ? null : id);
+  }
+
+  async gestionar(tablero: Tablero, accion: 'renombrar' | 'archivar' | 'restaurar'): Promise<void> {
+    if (this.gestionando() || this.creando() || this.cargando()) return;
+    this.menuId.set(null);
+    let nombre = '';
+    if (accion === 'renombrar') {
+      nombre = window.prompt('Nuevo nombre del tablero', tablero.nombre)?.trim() ?? '';
+      if (!nombre || nombre === tablero.nombre) return;
+      if (nombre.length > 100) { window.alert('Máximo 100 caracteres.'); return; }
+    }
+    if (accion === 'archivar' && !window.confirm('¿Archivar este tablero? Podrás restaurarlo después.')) return;
+    this.gestionando.set(true);
+    try {
+      if (!await this.store.gestionarTableroReal(tablero.id, accion, nombre)) {
+        window.alert(this.store.errorTableros() ?? 'No se pudo completar la operación.');
+      }
+    } finally { this.gestionando.set(false); }
+  }
+
+  readonly cargando = signal(false);
+
+  async ngOnInit(): Promise<void> {
+    this.cargando.set(true);
+    try { await this.store.cargarMisTableros(); }
+    finally { this.cargando.set(false); }
+  }
 
   readonly activos = computed(() =>
     this.store
@@ -113,12 +172,24 @@ export class BoardsPage {
   }
 
   cerrarCrear(): void {
-    this.mostrarCrear.set(false);
+    if (!this.creando()) this.mostrarCrear.set(false);
   }
 
-  crear(): void {
-    const tablero = this.store.crearTablero(this.nombreNuevo);
-    if (tablero) this.cerrarCrear();
+  async crear(): Promise<void> {
+    if (this.creando() || this.gestionando() || this.cargando() || !this.nombreNuevo.trim()) return;
+    this.creando.set(true);
+    try {
+      if (await this.store.crearTableroReal(this.nombreNuevo)) this.mostrarCrear.set(false);
+      else window.alert(this.store.errorTableros() ?? "No se pudo crear el tablero.");
+    } finally {
+      this.creando.set(false);
+    }
+  }
+
+  abrirTablero(event: MouseEvent): void {
+    if (!this.store.modoApi) return;
+    event.preventDefault();
+    this.store.errorTableros.set('La integración del interior del tablero continúa pendiente.');
   }
 
   rol(tablero: Tablero): RolMiembro {

@@ -1,4 +1,8 @@
-import { Injectable, computed, signal } from '@angular/core';
+import { Injectable, computed, inject, signal } from '@angular/core';
+import { HttpErrorResponse } from '@angular/common/http';
+import { firstValueFrom } from 'rxjs';
+import { WorkboardApiService } from './api/workboard-api.service';
+import { environment } from './environment';
 import {
   ChecklistItem,
   Comentario,
@@ -15,11 +19,15 @@ import {
 } from './models';
 
 const STORAGE_USER = 'workboard_user';
+const STORAGE_TOKEN = 'workboard_token';
 
 @Injectable({ providedIn: 'root' })
 export class WorkboardStore {
-  readonly etiquetas = signal<Etiqueta[]>(ETIQUETAS_SEED);
-  readonly usuarios = signal<Usuario[]>([
+  private readonly api = inject(WorkboardApiService);
+  private readonly useApi = environment.useApi;
+
+  readonly etiquetas = signal<Etiqueta[]>(this.useApi ? [] : ETIQUETAS_SEED);
+  readonly usuarios = signal<Usuario[]>(this.useApi ? [] : [
     { id: 1, nombre: 'Laura Gómez', email: 'laura.gomez@ejemplo.com', iniciales: 'LG', color: '#16a34a' },
     { id: 2, nombre: 'Juan Pérez', email: 'juan.perez@ejemplo.com', iniciales: 'JP', color: '#2563eb' },
     { id: 3, nombre: 'Ana Ruiz', email: 'ana.ruiz@ejemplo.com', iniciales: 'AR', color: '#db2777' },
@@ -29,11 +37,11 @@ export class WorkboardStore {
     { id: 7, nombre: 'Karen Torres', email: 'karen.torres@ejemplo.com', iniciales: 'KT', color: '#4f46e5' },
   ]);
 
-  readonly sesion = signal<Usuario | null>(this.leerSesion());
-  readonly tableros = signal<Tablero[]>(this.seedTableros());
-  readonly listas = signal<Lista[]>(this.seedListas());
-  readonly tarjetas = signal<Tarjeta[]>(this.seedTarjetas());
-  readonly historial = signal<EventoHistorial[]>(this.seedHistorial());
+  readonly sesion = signal<Usuario | null>(this.useApi ? null : this.leerSesion());
+  readonly tableros = signal<Tablero[]>(this.useApi ? [] : this.seedTableros());
+  readonly listas = signal<Lista[]>(this.useApi ? [] : this.seedListas());
+  readonly tarjetas = signal<Tarjeta[]>(this.useApi ? [] : this.seedTarjetas());
+  readonly historial = signal<EventoHistorial[]>(this.useApi ? [] : this.seedHistorial());
   readonly toast = signal<string | null>(null);
 
   readonly autenticado = computed(() => !!this.sesion());
@@ -95,7 +103,18 @@ export class WorkboardStore {
     return this.tarjetasDeLista(listaId).filter((t) => this.coincideFiltro(t, filtros));
   }
 
-  iniciarSesion(email: string, contrasena: string): { ok: true } | { ok: false; error: string } {
+  async iniciarSesion(email: string, contrasena: string): Promise<{ ok: true } | { ok: false; error: string }> {
+    if (this.useApi) {
+      try {
+        const respuesta = await firstValueFrom(this.api.login(email.trim().toLowerCase(), contrasena));
+        localStorage.setItem(STORAGE_TOKEN, respuesta.token);
+        this.establecerUsuarioReal(respuesta.usuario);
+        return { ok: true };
+      } catch (error) {
+        return { ok: false, error: error instanceof HttpErrorResponse && error.status === 401
+          ? 'Correo o contraseña incorrectos.' : 'No se pudo iniciar sesión. Verifica la conexión y los datos.' };
+      }
+    }
     // RF-01: error genérico sin revelar qué dato falló.
     const errorGenerico = 'Correo o contraseña incorrectos.';
     if (!email.trim() || !contrasena.trim()) {
@@ -109,7 +128,7 @@ export class WorkboardStore {
     return { ok: true };
   }
 
-  registrar(nombre: string, email: string, contrasena: string, confirmar: string): { ok: true } | { ok: false; error: string } {
+  async registrar(nombre: string, email: string, contrasena: string, confirmar: string): Promise<{ ok: true } | { ok: false; error: string }> {
     if (!nombre.trim() || !email.trim() || !contrasena) {
       return { ok: false, error: 'Completa todos los campos.' };
     }
@@ -118,6 +137,17 @@ export class WorkboardStore {
     }
     if (contrasena !== confirmar) {
       return { ok: false, error: 'Las contraseñas no coinciden.' };
+    }
+    if (this.useApi) {
+      try {
+        await firstValueFrom(this.api.registrar(nombre.trim(), email.trim().toLowerCase(), contrasena));
+      } catch (error) {
+        const mensaje = error instanceof HttpErrorResponse ? error.error?.message : null;
+        return { ok: false, error: Array.isArray(mensaje) ? mensaje.join(' ') :
+          typeof mensaje === 'string' ? mensaje : 'No se pudo registrar el usuario.' };
+      }
+      const resultado = await this.iniciarSesion(email, contrasena);
+      return resultado.ok ? resultado : { ok: false, error: 'Cuenta creada. Inicia sesión desde el formulario de acceso.' };
     }
     if (this.usuarios().some((u) => u.email.toLowerCase() === email.trim().toLowerCase())) {
       return { ok: false, error: 'El email ya está registrado.' };
@@ -135,12 +165,175 @@ export class WorkboardStore {
     return { ok: true };
   }
 
-  cerrarSesion(): void {
+  private establecerUsuarioReal(datos: Pick<Usuario, 'id' | 'nombre' | 'email'>): void {
+    const usuario: Usuario = { ...datos, iniciales: this.iniciales(datos.nombre), color: '#2563eb' };
+    this.usuarios.set([usuario]);
+    this.guardarSesion(usuario);
+  }
+
+  async validarSesion(): Promise<boolean> {
+    if (!this.useApi) return this.autenticado();
+    if (!localStorage.getItem(STORAGE_TOKEN)) {
+      this.limpiarSesion();
+      return false;
+    }
+    try {
+      const usuario = await firstValueFrom(this.api.usuarioActual());
+      this.establecerUsuarioReal(usuario);
+      return true;
+    } catch {
+      this.limpiarSesion();
+      return false;
+    }
+  }
+
+  private limpiarSesion(): void {
     localStorage.removeItem(STORAGE_USER);
+    localStorage.removeItem(STORAGE_TOKEN);
     this.sesion.set(null);
+    if (this.useApi) {
+      this.usuarios.set([]);
+      this.tableros.set([]);
+      this.listas.set([]);
+      this.tarjetas.set([]);
+      this.etiquetas.set([]);
+      this.historial.set([]);
+    }
+  }
+
+  async cerrarSesion(): Promise<void> {
+    try {
+      if (this.useApi && localStorage.getItem(STORAGE_TOKEN)) {
+        await firstValueFrom(this.api.logout());
+      }
+    } catch {
+      // El cierre local debe realizarse incluso si el servidor no responde.
+    } finally {
+      this.limpiarSesion();
+    }
+  }
+
+  readonly modoApi = this.useApi;
+  readonly errorTableros = signal<string | null>(null);
+
+  private mensajeTableros(error: unknown): string {
+    const mensaje = error instanceof HttpErrorResponse ? error.error?.message : null;
+    return Array.isArray(mensaje) ? mensaje.join(' ') :
+      typeof mensaje === 'string' ? mensaje : 'No se pudo completar la operación de tableros.';
+  }
+
+  async cargarInterior(id: number): Promise<boolean> {
+    const token = localStorage.getItem(STORAGE_TOKEN);
+    if (!token || !this.sesion()) return false;
+    type Persona = { id: number; nombre: string; email: string };
+    type Tag = { id: number; nombre: string; color: Etiqueta['color'] };
+    type Card = { id: number; listaId: number; titulo: string; descripcion: string | null; fechaVencimiento: string | null; orden: number; responsables: Persona[]; etiquetas: Tag[]; checklist: {id:number; texto:string; hecho:boolean}[] };
+    type Detail = { id:number; nombre:string; archivado:boolean; miembros: {usuarioId:number; nombre:string; email:string; rol:RolMiembro}[]; etiquetas:Tag[]; listas: {id:number; nombre:string; limite:number|null; orden:number; tarjetas:Card[]}[] };
+    try {
+      const d = await firstValueFrom(this.api.detalleTablero(id)) as Detail;
+      if (localStorage.getItem(STORAGE_TOKEN) !== token) return false;
+      const users = new Map(this.usuarios().map(u => [u.id,u]));
+      for (const m of d.miembros) if (!users.has(m.usuarioId)) users.set(m.usuarioId, {id:m.usuarioId,nombre:m.nombre,email:m.email,iniciales:this.iniciales(m.nombre),color:'#2563eb'});
+      this.usuarios.set([...users.values()]);
+      this.tableros.update(ts => [...ts.filter(t=>t.id!==id), {id:d.id,nombre:d.nombre,archivado:d.archivado,creadorId:0,miembros:d.miembros.map(m=>({usuarioId:m.usuarioId,rol:m.rol}))}]);
+      this.listas.set(d.listas.map(l=>({id:String(l.id),tableroId:id,nombre:l.nombre,limite:l.limite,orden:l.orden})));
+      this.etiquetas.set(d.etiquetas.map(e=>({...e,id:String(e.id)})));
+      this.tarjetas.set(d.listas.flatMap(l=>l.tarjetas.map(t=>({id:String(t.id),listaId:String(l.id),titulo:t.titulo,descripcion:t.descripcion??'',fechaVencimiento:t.fechaVencimiento?.slice(0,10)??null,orden:t.orden,responsableIds:t.responsables.map(u=>u.id),etiquetaIds:t.etiquetas.map(e=>String(e.id)),checklist:t.checklist.map(c=>({...c,id:String(c.id)})),comentarios:[]}))));
+      return true;
+    } catch (e) { this.mostrarToast(this.mensajeTableros(e)); return false; }
+  }
+
+  async operarInterior(id:number, accion:()=>import('rxjs').Observable<unknown>): Promise<boolean> {
+    try { await firstValueFrom(accion()); } catch(e) { this.mostrarToast(this.mensajeTableros(e)); return false; }
+    if (!await this.cargarInterior(id)) this.mostrarToast('Cambio guardado. Recarga el tablero para actualizar la vista.');
+    return true;
+  }
+
+  async cargarMisTableros(): Promise<void> {
+    if (!this.useApi) return;
+    const usuario = this.sesion();
+    const token = localStorage.getItem(STORAGE_TOKEN);
+    if (!usuario || !token) return;
+    this.errorTableros.set(null);
+    type Resumen = { id: number; nombre: string; archivado: boolean; rol: RolMiembro };
+    type Miembro = { usuarioId: number; nombre: string; email: string; rol: RolMiembro };
+    try {
+      const [activos, archivados] = await Promise.all([
+        firstValueFrom(this.api.misTableros()),
+        firstValueFrom(this.api.misTableros(true)),
+      ]);
+      const resumenes = [...(activos as Resumen[]), ...(archivados as Resumen[])];
+      const usuarios = new Map<number, Usuario>([[usuario.id, usuario]]);
+      const tableros = await Promise.all(resumenes.map(async (r): Promise<Tablero> => {
+        let miembros: MiembroTablero[] = [{ usuarioId: usuario.id, rol: r.rol }];
+        try {
+          const detalle = await firstValueFrom(this.api.detalleTablero(r.id)) as { miembros: Miembro[] };
+          miembros = detalle.miembros.map(m => {
+            if (!usuarios.has(m.usuarioId)) usuarios.set(m.usuarioId, {
+              id: m.usuarioId, nombre: m.nombre, email: m.email,
+              iniciales: this.iniciales(m.nombre), color: '#2563eb',
+            });
+            return { usuarioId: m.usuarioId, rol: m.rol };
+          });
+        } catch {
+          // El resumen sigue siendo válido aunque el detalle no esté disponible.
+        }
+        return { id: r.id, nombre: r.nombre, archivado: r.archivado,
+          creadorId: 0, miembros };
+      }));
+      if (localStorage.getItem(STORAGE_TOKEN) !== token) return;
+      this.usuarios.set([...usuarios.values()]);
+      this.tableros.set(tableros);
+    } catch (error) {
+      if (localStorage.getItem(STORAGE_TOKEN) === token) this.errorTableros.set(this.mensajeTableros(error));
+    }
+  }
+
+  async crearTableroReal(nombre: string): Promise<boolean> {
+    if (!this.useApi) return !!this.crearTablero(nombre);
+    if (!this.sesion() || !nombre.trim()) return false;
+    const token = localStorage.getItem(STORAGE_TOKEN);
+    this.errorTableros.set(null);
+    try {
+      await firstValueFrom(this.api.crearTablero(nombre.trim()));
+      if (localStorage.getItem(STORAGE_TOKEN) !== token) return false;
+      await this.cargarMisTableros();
+      return true;
+    } catch (error) {
+      if (localStorage.getItem(STORAGE_TOKEN) === token) this.errorTableros.set(this.mensajeTableros(error));
+      return false;
+    }
+  }
+
+  async gestionarTableroReal(id: number, accion: 'renombrar' | 'archivar' | 'restaurar', nombre = ''): Promise<boolean> {
+    if (!this.esAdmin(id)) return false;
+    if (!this.useApi) {
+      if (accion === 'renombrar') this.renombrarTablero(id, nombre);
+      else this.tableros.update(ts => ts.map(t => t.id === id ? {...t, archivado: accion === 'archivar'} : t));
+      return true;
+    }
+    const token = localStorage.getItem(STORAGE_TOKEN);
+    if (!token) return false;
+    this.errorTableros.set(null);
+    try {
+      if (accion === 'renombrar') await firstValueFrom(this.api.renombrarTablero(id, nombre.trim()));
+      else if (accion === 'archivar') await firstValueFrom(this.api.archivarTablero(id));
+      else await firstValueFrom(this.api.restaurarTablero(id));
+      if (localStorage.getItem(STORAGE_TOKEN) !== token) return false;
+      this.tableros.update(ts => ts.map(t => t.id !== id ? t : accion === 'renombrar' ? {...t, nombre: nombre.trim()} : {...t, archivado: accion === 'archivar'}));
+      await this.cargarMisTableros();
+      return true;
+    } catch (error) {
+      if (localStorage.getItem(STORAGE_TOKEN) === token) this.errorTableros.set(this.mensajeTableros(error));
+      return false;
+    }
   }
 
   crearTablero(nombre: string): Tablero | null {
+    if (this.useApi) {
+      this.mostrarToast('La integración de tableros está pendiente.');
+      return null;
+    }
     const user = this.sesion();
     if (!user || !nombre.trim()) return null;
     const id = Math.max(0, ...this.tableros().map((t) => t.id)) + 1;

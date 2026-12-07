@@ -10,6 +10,7 @@ import {
   RolMiembro,
   Tarjeta,
 } from '../../core/models';
+import { WorkboardApiService } from '../../core/api/workboard-api.service';
 import { WorkboardStore } from '../../core/workboard.store';
 import { AppHeader } from '../../shared/app-header';
 import { Avatar } from '../../shared/avatar';
@@ -22,6 +23,11 @@ import { Avatar } from '../../shared/avatar';
 })
 export class BoardPage {
   readonly store = inject(WorkboardStore);
+  private readonly api = inject(WorkboardApiService);
+  readonly cargando = signal(false);
+  readonly ocupado = signal(false);
+  readonly errorCarga = signal(false);
+  readonly faseApi = this.store.modoApi;
   private readonly route = inject(ActivatedRoute);
   private readonly router = inject(Router);
 
@@ -90,9 +96,21 @@ export class BoardPage {
   readonly rolDesc = ROL_DESC;
 
   constructor() {
-    if (!this.tablero()) {
-      void this.router.navigateByUrl('/tableros');
-    }
+    if (this.faseApi) { void this.cargar(); }
+    else if (!this.tablero()) void this.router.navigateByUrl('/tableros');
+  }
+
+  async cargar(): Promise<void> {
+    this.cargando.set(true);
+    try { this.errorCarga.set(!await this.store.cargarInterior(this.tableroId())); }
+    finally { this.cargando.set(false); }
+  }
+
+  private async operar(accion:()=>import('rxjs').Observable<unknown>): Promise<boolean> {
+    if (this.ocupado() || this.cargando() || this.errorCarga() || this.tablero()?.archivado) return false;
+    this.ocupado.set(true);
+    try { return await this.store.operarInterior(this.tableroId(), accion); }
+    finally { this.ocupado.set(false); }
   }
 
   tarjetasFiltradas(listaId: string): Tarjeta[] {
@@ -167,7 +185,8 @@ export class BoardPage {
     this.limiteValor.set(lista.limite == null ? '' : String(lista.limite));
   }
 
-  guardarLimite(): void {
+  async guardarLimite(): Promise<void> {
+    if (this.faseApi) { const l=this.mostrarLimite(); const raw=String(this.limiteValor()??'').trim(); const n=raw?Number(raw):null; if(l && this.puedeGestionar() && (n===null || (Number.isInteger(n)&&n>=1)) && await this.operar(()=>this.api.actualizarLista(this.tableroId(),Number(l.id),{limite:n}))) this.mostrarLimite.set(null); return; }
     const lista = this.mostrarLimite();
     if (!lista) return;
     const raw = this.limiteValor().trim();
@@ -181,18 +200,21 @@ export class BoardPage {
     this.mostrarLimite.set(null);
   }
 
-  renombrarLista(lista: Lista): void {
+  async renombrarLista(lista: Lista): Promise<void> {
+    if(this.faseApi){ this.menuListaId.set(null); const n=prompt('Nuevo nombre de la lista',lista.nombre)?.trim(); if(n && this.puedeGestionar()) await this.operar(()=>this.api.actualizarLista(this.tableroId(),Number(lista.id),{nombre:n})); return; }
     this.menuListaId.set(null);
     const nombre = prompt('Nuevo nombre de la lista', lista.nombre);
     if (nombre) this.store.renombrarLista(lista.id, nombre);
   }
 
   moverLista(lista: Lista, dir: -1 | 1): void {
+    if (this.faseApi) { this.store.mostrarToast('Funcionalidad pendiente de integración.'); return; }
     this.menuListaId.set(null);
     this.store.moverLista(lista.id, dir);
   }
 
-  archivarLista(lista: Lista): void {
+  async archivarLista(lista: Lista): Promise<void> {
+    if(this.faseApi){ this.menuListaId.set(null); if(this.puedeGestionar() && confirm('¿Archivar esta lista?')) await this.operar(()=>this.api.archivarLista(this.tableroId(),Number(lista.id))); return; }
     this.menuListaId.set(null);
     this.store.archivarLista(lista.id);
   }
@@ -204,14 +226,16 @@ export class BoardPage {
     this.mostrarCrearTarjeta.set(lista);
   }
 
-  crearTarjeta(): void {
+  async crearTarjeta(): Promise<void> {
+    if (this.faseApi) { const l=this.mostrarCrearTarjeta(); if(l && this.puedeEditar() && this.nuevaTarjetaTitulo().trim() && await this.operar(()=>this.api.crearTarjeta(Number(l.id),this.nuevaTarjetaTitulo().trim(),this.nuevaTarjetaDesc()))) this.mostrarCrearTarjeta.set(null); return; }
     const lista = this.mostrarCrearTarjeta();
     if (!lista) return;
     const t = this.store.crearTarjeta(lista.id, this.nuevaTarjetaTitulo(), this.nuevaTarjetaDesc());
     if (t) this.mostrarCrearTarjeta.set(null);
   }
 
-  crearLista(): void {
+  async crearLista(): Promise<void> {
+    if (this.faseApi) { if (this.puedeGestionar() && this.nuevaListaNombre().trim() && await this.operar(()=>this.api.crearLista(this.tableroId(),this.nuevaListaNombre().trim()))) { this.nuevaListaNombre.set(''); this.mostrarNuevaLista.set(false); } return; }
     if (!this.nuevaListaNombre().trim()) return;
     this.store.crearLista(this.tableroId(), this.nuevaListaNombre());
     this.nuevaListaNombre.set('');
@@ -219,6 +243,7 @@ export class BoardPage {
   }
 
   abrirTarjeta(tarjeta: Tarjeta): void {
+    if (this.faseApi) { this.store.mostrarToast('Funcionalidad pendiente de integración.'); return; }
     this.tarjetaAbierta.set({ ...tarjeta, checklist: [...tarjeta.checklist], comentarios: [...tarjeta.comentarios] });
   }
 
@@ -234,6 +259,7 @@ export class BoardPage {
   }
 
   guardarDescripcion(value: string): void {
+    if (this.faseApi) { this.store.mostrarToast('Funcionalidad pendiente de integración.'); return; }
     const t = this.tarjetaAbierta();
     if (!t) return;
     this.store.actualizarTarjeta(t.id, { descripcion: value });
@@ -241,6 +267,7 @@ export class BoardPage {
   }
 
   moverTarjetaSelect(listaId: string): void {
+    if (this.faseApi) { this.store.mostrarToast('Funcionalidad pendiente de integración.'); return; }
     const t = this.tarjetaAbierta();
     if (!t) return;
     this.store.moverTarjeta(t.id, listaId);
@@ -248,6 +275,7 @@ export class BoardPage {
   }
 
   toggleCheck(itemId: string): void {
+    if (this.faseApi) { this.store.mostrarToast('Funcionalidad pendiente de integración.'); return; }
     const t = this.tarjetaAbierta();
     if (!t) return;
     this.store.toggleChecklist(t.id, itemId);
@@ -255,6 +283,7 @@ export class BoardPage {
   }
 
   addCheck(): void {
+    if (this.faseApi) { this.store.mostrarToast('Funcionalidad pendiente de integración.'); return; }
     const t = this.tarjetaAbierta();
     if (!t || !this.checklistText().trim()) return;
     this.store.agregarChecklistItem(t.id, this.checklistText());
@@ -263,6 +292,7 @@ export class BoardPage {
   }
 
   addComment(): void {
+    if (this.faseApi) { this.store.mostrarToast('Funcionalidad pendiente de integración.'); return; }
     const t = this.tarjetaAbierta();
     if (!t || !this.commentText().trim()) return;
     this.store.agregarComentario(t.id, this.commentText());
@@ -271,6 +301,7 @@ export class BoardPage {
   }
 
   alternarResponsable(usuarioId: number): void {
+    if (this.faseApi) { this.store.mostrarToast('Funcionalidad pendiente de integración.'); return; }
     const t = this.tarjetaAbierta();
     if (!t) return;
     this.store.alternarResponsable(t.id, usuarioId);
@@ -278,6 +309,7 @@ export class BoardPage {
   }
 
   alternarEtiqueta(etiquetaId: string): void {
+    if (this.faseApi) { this.store.mostrarToast('Funcionalidad pendiente de integración.'); return; }
     const t = this.tarjetaAbierta();
     if (!t) return;
     this.store.alternarEtiqueta(t.id, etiquetaId);
@@ -285,6 +317,7 @@ export class BoardPage {
   }
 
   cambiarFecha(fecha: string): void {
+    if (this.faseApi) { this.store.mostrarToast('Funcionalidad pendiente de integración.'); return; }
     const t = this.tarjetaAbierta();
     if (!t) return;
     this.store.definirFechaVencimiento(t.id, fecha || null);
@@ -320,7 +353,8 @@ export class BoardPage {
     this.dropListaId.set(lista.id);
   }
 
-  onDrop(lista: Lista, event: DragEvent): void {
+  async onDrop(lista: Lista, event: DragEvent): Promise<void> {
+    if(this.faseApi){ event.preventDefault(); const id=event.dataTransfer?.getData('text/plain')||this.draggingId(); this.onDragEnd(); if(id && this.puedeEditar()) await this.operar(()=>this.api.moverTarjeta(Number(id),Number(lista.id))); return; }
     event.preventDefault();
     const id = event.dataTransfer?.getData('text/plain') || this.draggingId();
     this.dropListaId.set(null);
@@ -335,17 +369,20 @@ export class BoardPage {
   }
 
   guardarNombre(): void {
+    if (this.faseApi) { this.store.mostrarToast('Funcionalidad pendiente de integración.'); return; }
     this.store.renombrarTablero(this.tableroId(), this.nombreEdit());
     this.editandoNombre.set(false);
   }
 
   archivarTablero(): void {
+    if (this.faseApi) { this.store.mostrarToast('Funcionalidad pendiente de integración.'); return; }
     if (!confirm('¿Archivar este tablero?')) return;
     this.store.archivarTablero(this.tableroId());
     void this.router.navigateByUrl('/tableros');
   }
 
   invitar(): void {
+    if (this.faseApi) { this.store.mostrarToast('Funcionalidad pendiente de integración.'); return; }
     const result = this.store.invitarMiembro(this.tableroId(), this.inviteEmail(), this.inviteRol());
     if (!result.ok) {
       this.inviteError.set(result.error);
@@ -356,12 +393,14 @@ export class BoardPage {
   }
 
   cambiarRol(usuarioId: number, rol: RolMiembro): void {
+    if (this.faseApi) { this.store.mostrarToast('Funcionalidad pendiente de integración.'); return; }
     const result = this.store.cambiarRol(this.tableroId(), usuarioId, rol);
     if (!result.ok) this.store.mostrarToast(result.error);
     this.rolMenuUserId.set(null);
   }
 
   quitar(usuarioId: number): void {
+    if (this.faseApi) { this.store.mostrarToast('Funcionalidad pendiente de integración.'); return; }
     const result = this.store.quitarMiembro(this.tableroId(), usuarioId);
     if (!result.ok) this.store.mostrarToast(result.error);
   }

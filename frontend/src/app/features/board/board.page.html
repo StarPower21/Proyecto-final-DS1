@@ -1,8 +1,13 @@
-@if (tablero(); as tablero) {
+@if (cargando()) {
+  <div class="page">Cargando tablero...</div>
+} @else if (errorCarga()) {
+  <div class="page">No se pudo cargar el tablero. <button class="btn btn-secondary" (click)="cargar()">Reintentar</button> <a routerLink="/tableros">Volver</a></div>
+} @else if (tablero(); as tablero) {
   <div class="app-shell">
     <app-header />
 
     <main class="page">
+      @if (faseApi) { <p class="muted">Integración en curso: listas, límites y creación y movimiento de tarjetas disponibles. Detalles de tarjetas, miembros e historial pendientes.</p> }
       <div class="board-toolbar">
         <div class="board-title-wrap">
           @if (editandoNombre()) {
@@ -10,7 +15,7 @@
             <button type="button" class="btn btn-primary btn-sm" (click)="guardarNombre()">Guardar</button>
           } @else {
             <h1>{{ tablero.nombre }}</h1>
-            @if (esAdmin()) {
+            @if (esAdmin() && !faseApi) {
               <button type="button" class="icon-btn" title="Renombrar" (click)="empezarEditarNombre()">✎</button>
             }
           }
@@ -30,8 +35,8 @@
           <button type="button" class="btn btn-secondary btn-sm" (click)="mostrarMiembros.set(true)">
             Miembros ({{ miembrosActivos().length }})
           </button>
-          <button type="button" class="btn btn-secondary btn-sm" (click)="mostrarHistorial.set(true)">Historial</button>
-          @if (esAdmin()) {
+          <button type="button" class="btn btn-secondary btn-sm" [disabled]="faseApi" (click)="mostrarHistorial.set(true)">Historial</button>
+          @if (esAdmin() && !faseApi) {
             <button type="button" class="btn btn-secondary btn-sm" (click)="archivarTablero()">Archivar tablero</button>
           }
         </div>
@@ -118,8 +123,8 @@
                     <div class="menu-pop">
                       <button type="button" (click)="renombrarLista(lista)">Renombrar lista</button>
                       <button type="button" (click)="abrirLimite(lista)">Definir límite de tarjetas</button>
-                      <button type="button" (click)="moverLista(lista, -1)">Mover lista a la izquierda</button>
-                      <button type="button" (click)="moverLista(lista, 1)">Mover lista a la derecha</button>
+                      <button type="button" [disabled]="faseApi" (click)="moverLista(lista, -1)">Mover lista a la izquierda</button>
+                      <button type="button" [disabled]="faseApi" (click)="moverLista(lista, 1)">Mover lista a la derecha</button>
                       <button type="button" class="danger" (click)="archivarLista(lista)">Archivar lista</button>
                     </div>
                   }
@@ -201,7 +206,7 @@
               </div>
               <div class="modal-actions" style="margin-top:0.6rem">
                 <button type="button" class="btn btn-secondary btn-sm" (click)="mostrarNuevaLista.set(false)">Cancelar</button>
-                <button type="button" class="btn btn-primary btn-sm" (click)="crearLista()">Añadir</button>
+                <button type="button" class="btn btn-primary btn-sm" [disabled]="ocupado()" (click)="crearLista()">Añadir</button>
               </div>
             </div>
           } @else {
@@ -236,7 +241,7 @@
         </div>
         <div class="modal-actions">
           <button type="button" class="btn btn-secondary" (click)="mostrarLimite.set(null)">Cancelar</button>
-          <button type="button" class="btn btn-primary" (click)="guardarLimite()">Guardar límite</button>
+          <button type="button" class="btn btn-primary" [disabled]="ocupado()" (click)="guardarLimite()">Guardar límite</button>
         </div>
       </div>
     </div>
@@ -263,7 +268,7 @@
         </p>
         <div class="modal-actions">
           <button type="button" class="btn btn-secondary" (click)="mostrarCrearTarjeta.set(null)">Cancelar</button>
-          <button type="button" class="btn btn-primary" [disabled]="!nuevaTarjetaTitulo().trim()" (click)="crearTarjeta()">Crear tarjeta</button>
+          <button type="button" class="btn btn-primary" [disabled]="!nuevaTarjetaTitulo().trim() || ocupado()" (click)="crearTarjeta()">Crear tarjeta</button>
         </div>
       </div>
     </div>
@@ -441,7 +446,7 @@
           <button type="button" class="icon-btn" (click)="mostrarMiembros.set(false)">✕</button>
         </div>
 
-        @if (esAdmin()) {
+        @if (esAdmin() && !faseApi) {
           <h3 style="margin:0 0 0.55rem;font-size:0.95rem">Invitar a una persona</h3>
           <div class="members-invite">
             <input class="input" placeholder="correo@ejemplo.com" [ngModel]="inviteEmail()" (ngModelChange)="inviteEmail.set($event)" />

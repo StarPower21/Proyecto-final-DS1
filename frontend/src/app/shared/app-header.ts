@@ -30,8 +30,8 @@ export class AppHeader {
   readonly store = inject(WorkboardStore);
   private readonly router = inject(Router);
 
-  logout(): void {
-    this.store.cerrarSesion();
+  async logout(): Promise<void> {
+    await this.store.cerrarSesion();
     void this.router.navigateByUrl('/login');
   }
 }
