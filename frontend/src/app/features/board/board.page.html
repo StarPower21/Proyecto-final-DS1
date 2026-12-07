@@ -1,0 +1,548 @@
+@if (tablero(); as tablero) {
+  <div class="app-shell">
+    <app-header />
+
+    <main class="page">
+      <div class="board-toolbar">
+        <div class="board-title-wrap">
+          @if (editandoNombre()) {
+            <input class="input" style="max-width:280px" [ngModel]="nombreEdit()" (ngModelChange)="nombreEdit.set($event)" (keydown.enter)="guardarNombre()" />
+            <button type="button" class="btn btn-primary btn-sm" (click)="guardarNombre()">Guardar</button>
+          } @else {
+            <h1>{{ tablero.nombre }}</h1>
+            @if (esAdmin()) {
+              <button type="button" class="icon-btn" title="Renombrar" (click)="empezarEditarNombre()">✎</button>
+            }
+          }
+          @if (rol(); as r) {
+            <span class="role-badge" [class]="r">Tu rol: {{ rolLabel[r] }}</span>
+          }
+        </div>
+
+        <div class="board-actions">
+          <div class="wb-avatar-stack">
+            @for (m of miembrosActivos().slice(0, 5); track m.usuarioId) {
+              @if (usuario(m.usuarioId); as u) {
+                <app-avatar [user]="u" size="sm" />
+              }
+            }
+          </div>
+          <button type="button" class="btn btn-secondary btn-sm" (click)="mostrarMiembros.set(true)">
+            Miembros ({{ miembrosActivos().length }})
+          </button>
+          <button type="button" class="btn btn-secondary btn-sm" (click)="mostrarHistorial.set(true)">Historial</button>
+          @if (esAdmin()) {
+            <button type="button" class="btn btn-secondary btn-sm" (click)="archivarTablero()">Archivar tablero</button>
+          }
+        </div>
+      </div>
+
+      <div class="filters">
+        <div class="search">
+          <span class="search-icon">⌕</span>
+          <input
+            class="input"
+            [ngModel]="filtros().texto"
+            (ngModelChange)="setFiltroTexto($event)"
+            placeholder="Buscar tarjetas por texto..."
+          />
+        </div>
+
+        <select class="select" style="width:auto" [ngModel]="filtros().responsableId ?? ''" (ngModelChange)="setResponsable($event)">
+          <option value="">Responsable</option>
+          @for (m of miembrosActivos(); track m.usuarioId) {
+            @if (usuario(m.usuarioId); as u) {
+              <option [value]="u.id">{{ u.nombre }}</option>
+            }
+          }
+        </select>
+
+        <select class="select" style="width:auto" [ngModel]="filtros().etiquetaId ?? ''" (ngModelChange)="setEtiqueta($event)">
+          <option value="">Etiqueta</option>
+          @for (e of etiquetas(); track e.id) {
+            <option [value]="e.id">{{ e.nombre }}</option>
+          }
+        </select>
+
+        <select class="select" style="width:auto" [ngModel]="filtros().vencimiento ?? ''" (ngModelChange)="setVencimiento($event)">
+          <option value="">Fecha de vencimiento</option>
+          <option value="vencidas">Vencidas</option>
+          <option value="hoy">Vencen hoy</option>
+          <option value="semana">Vencen esta semana</option>
+          <option value="sin_fecha">Sin fecha</option>
+        </select>
+
+        @if (filtros().responsableId; as rid) {
+          @if (usuario(rid); as u) {
+            <span class="filter-chip">Responsable: {{ u.nombre }}</span>
+          }
+        }
+        @if (filtros().etiquetaId; as eid) {
+          @if (etiqueta(eid); as e) {
+            <span class="filter-chip">Etiqueta: {{ e.nombre }}</span>
+          }
+        }
+
+        @if (hayFiltros()) {
+          <div class="filter-meta">
+            <span>{{ coincidencias() }} tarjeta{{ coincidencias() === 1 ? '' : 's' }} coincide{{ coincidencias() === 1 ? '' : 'n' }}</span>
+            <button type="button" class="linkish" (click)="limpiarFiltros()">Limpiar filtros</button>
+          </div>
+        }
+      </div>
+
+      @if (esObservador()) {
+        <div class="observer-banner">
+          Estás viendo este tablero como Observador (solo lectura). No puedes crear, editar, mover ni archivar.
+        </div>
+      }
+
+      <div class="kanban">
+        @for (lista of listas(); track lista.id) {
+          <section
+            class="lista"
+            [class.limite-lleno]="limiteAlcanzado(lista)"
+            [class.drop-target]="dropListaId() === lista.id"
+            (dragover)="onDragOver(lista, $event)"
+            (drop)="onDrop(lista, $event)"
+          >
+            <div class="lista-head">
+              <div>
+                <h3>{{ lista.nombre }}</h3>
+                <div class="lista-count" [class.limit]="limiteAlcanzado(lista)">{{ conteo(lista) }}</div>
+              </div>
+              @if (puedeGestionar()) {
+                <div class="lista-menu">
+                  <button type="button" class="icon-btn" (click)="toggleMenuLista(lista.id)">⋯</button>
+                  @if (menuListaId() === lista.id) {
+                    <div class="menu-pop">
+                      <button type="button" (click)="renombrarLista(lista)">Renombrar lista</button>
+                      <button type="button" (click)="abrirLimite(lista)">Definir límite de tarjetas</button>
+                      <button type="button" (click)="moverLista(lista, -1)">Mover lista a la izquierda</button>
+                      <button type="button" (click)="moverLista(lista, 1)">Mover lista a la derecha</button>
+                      <button type="button" class="danger" (click)="archivarLista(lista)">Archivar lista</button>
+                    </div>
+                  }
+                </div>
+              }
+            </div>
+
+            @for (tarjeta of tarjetasFiltradas(lista.id); track tarjeta.id) {
+              <button
+                type="button"
+                class="tarjeta"
+                [class.vencida]="esVencida(tarjeta)"
+                [class.dragging]="draggingId() === tarjeta.id"
+                [draggable]="puedeEditar()"
+                (dragstart)="onDragStart(tarjeta, $event)"
+                (dragend)="onDragEnd()"
+                (click)="abrirTarjeta(tarjeta)"
+              >
+                <div class="etiqueta-row">
+                  @for (eid of tarjeta.etiquetaIds; track eid) {
+                    @if (etiqueta(eid); as e) {
+                      <span class="etiqueta" [class]="e.color">{{ e.nombre }}</span>
+                    }
+                  }
+                </div>
+                <p class="tarjeta-title">{{ tarjeta.titulo }}</p>
+                <div class="tarjeta-meta">
+                  <div class="meta-left">
+                    @if (tarjeta.fechaVencimiento) {
+                      <span [class.vencida]="esVencida(tarjeta)">
+                        {{ fechaLabel(tarjeta.fechaVencimiento) }}
+                        @if (esVencida(tarjeta)) { · Vencida }
+                      </span>
+                    }
+                    @if (tarjeta.checklist.length) {
+                      <span>☐ {{ checklistDone(tarjeta) }}/{{ tarjeta.checklist.length }}</span>
+                    }
+                    @if (tarjeta.comentarios.length) {
+                      <span>💬 {{ tarjeta.comentarios.length }}</span>
+                    }
+                  </div>
+                  <div class="wb-avatar-stack">
+                    @for (rid of tarjeta.responsableIds.slice(0, 3); track rid) {
+                      @if (usuario(rid); as u) {
+                        <app-avatar [user]="u" size="sm" />
+                      }
+                    }
+                  </div>
+                </div>
+              </button>
+            } @empty {
+              @if (hayFiltros()) {
+                <div class="empty-lista">Ninguna tarjeta coincide</div>
+              }
+            }
+
+            @if (puedeEditar()) {
+              <button
+                type="button"
+                class="add-card"
+                [disabled]="limiteAlcanzado(lista)"
+                (click)="abrirCrearTarjeta(lista)"
+              >
+                @if (limiteAlcanzado(lista)) {
+                  Límite de {{ lista.limite }} tarjetas alcanzado
+                } @else {
+                  + Añadir tarjeta
+                }
+              </button>
+            }
+          </section>
+        }
+
+        @if (puedeGestionar()) {
+          @if (mostrarNuevaLista()) {
+            <div class="lista" style="background:#fff">
+              <div class="field">
+                <input class="input" placeholder="Nombre de la lista" [ngModel]="nuevaListaNombre()" (ngModelChange)="nuevaListaNombre.set($event)" (keydown.enter)="crearLista()" />
+              </div>
+              <div class="modal-actions" style="margin-top:0.6rem">
+                <button type="button" class="btn btn-secondary btn-sm" (click)="mostrarNuevaLista.set(false)">Cancelar</button>
+                <button type="button" class="btn btn-primary btn-sm" (click)="crearLista()">Añadir</button>
+              </div>
+            </div>
+          } @else {
+            <button type="button" class="add-list" (click)="mostrarNuevaLista.set(true)">+ Añadir lista</button>
+          }
+        }
+      </div>
+    </main>
+  </div>
+
+  @if (store.toast(); as msg) {
+    <div class="toast">{{ msg }}</div>
+  }
+
+  <!-- Límite de tarjetas -->
+  @if (mostrarLimite(); as lista) {
+    <div class="overlay" (click)="mostrarLimite.set(null)">
+      <div class="modal" (click)="$event.stopPropagation()">
+        <div class="modal-head">
+          <div>
+            <h2>Límite de tarjetas</h2>
+            <p class="muted">Lista: {{ lista.nombre }}</p>
+          </div>
+          <button type="button" class="icon-btn" (click)="mostrarLimite.set(null)">✕</button>
+        </div>
+        <div class="field">
+          <label>Número máximo de tarjetas</label>
+          <input type="number" min="1" [ngModel]="limiteValor()" (ngModelChange)="limiteValor.set($event)" />
+          <p class="field-hint">
+            Al alcanzarlo no se podrán crear ni mover más tarjetas a esta lista. Déjalo vacío para quitar el límite.
+          </p>
+        </div>
+        <div class="modal-actions">
+          <button type="button" class="btn btn-secondary" (click)="mostrarLimite.set(null)">Cancelar</button>
+          <button type="button" class="btn btn-primary" (click)="guardarLimite()">Guardar límite</button>
+        </div>
+      </div>
+    </div>
+  }
+
+  <!-- Nueva tarjeta -->
+  @if (mostrarCrearTarjeta(); as lista) {
+    <div class="overlay" (click)="mostrarCrearTarjeta.set(null)">
+      <div class="modal" (click)="$event.stopPropagation()">
+        <div class="modal-head">
+          <h2>Nueva tarjeta</h2>
+          <button type="button" class="icon-btn" (click)="mostrarCrearTarjeta.set(null)">✕</button>
+        </div>
+        <div class="field" style="margin-bottom:0.85rem">
+          <label>Título</label>
+          <input [ngModel]="nuevaTarjetaTitulo()" (ngModelChange)="nuevaTarjetaTitulo.set($event)" placeholder="Ej. Diseñar pantalla de registro" />
+        </div>
+        <div class="field">
+          <label>Descripción</label>
+          <textarea [ngModel]="nuevaTarjetaDesc()" (ngModelChange)="nuevaTarjetaDesc.set($event)" placeholder="Describe la tarea (opcional)"></textarea>
+        </div>
+        <p class="field-hint" style="margin-top:0.75rem">
+          La tarjeta se añadirá al final de «{{ lista.nombre }}». Responsables, fechas y etiquetas se agregan después.
+        </p>
+        <div class="modal-actions">
+          <button type="button" class="btn btn-secondary" (click)="mostrarCrearTarjeta.set(null)">Cancelar</button>
+          <button type="button" class="btn btn-primary" [disabled]="!nuevaTarjetaTitulo().trim()" (click)="crearTarjeta()">Crear tarjeta</button>
+        </div>
+      </div>
+    </div>
+  }
+
+  <!-- Detalle de tarjeta -->
+  @if (tarjetaAbierta(); as tarjeta) {
+    <div class="overlay" (click)="cerrarTarjeta()">
+      <div class="modal xl" (click)="$event.stopPropagation()">
+        <div class="modal-head">
+          <div>
+            <h2>{{ tarjeta.titulo }}</h2>
+            <p class="muted">En la lista: {{ listaDeTarjeta(tarjeta)?.nombre }}</p>
+          </div>
+          <button type="button" class="icon-btn" (click)="cerrarTarjeta()">✕</button>
+        </div>
+
+        <div class="detail-layout">
+          <div class="detail-main">
+            <section class="detail-section">
+              <div style="display:flex;justify-content:space-between;align-items:center">
+                <h3>Descripción</h3>
+              </div>
+              @if (puedeEditar()) {
+                <textarea
+                  [ngModel]="tarjeta.descripcion"
+                  (ngModelChange)="guardarDescripcion($event)"
+                  placeholder="Añade una descripción más detallada..."
+                ></textarea>
+              } @else {
+                <p>{{ tarjeta.descripcion || 'Sin descripción.' }}</p>
+              }
+            </section>
+
+            <section class="detail-section">
+              <h3>Lista de verificación</h3>
+              @if (tarjeta.checklist.length) {
+                <div class="progress"><span [style.width.%]="progress(tarjeta)"></span></div>
+                <p class="muted" style="margin-top:-0.35rem;margin-bottom:0.55rem">
+                  {{ progress(tarjeta) }}% ({{ checklistDone(tarjeta) }}/{{ tarjeta.checklist.length }})
+                </p>
+              }
+              @for (item of tarjeta.checklist; track item.id) {
+                <label class="check-item" [class.done]="item.hecho">
+                  <input type="checkbox" [checked]="item.hecho" [disabled]="!puedeEditar()" (change)="toggleCheck(item.id)" />
+                  <span>{{ item.texto }}</span>
+                </label>
+              }
+              @if (puedeEditar()) {
+                <div style="display:flex;gap:0.5rem;margin-top:0.5rem">
+                  <input class="input" placeholder="Nuevo elemento" [ngModel]="checklistText()" (ngModelChange)="checklistText.set($event)" (keydown.enter)="addCheck()" />
+                  <button type="button" class="btn btn-secondary btn-sm" (click)="addCheck()">+ Añadir</button>
+                </div>
+              }
+            </section>
+
+            <section class="detail-section">
+              <h3>Comentarios</h3>
+              @if (puedeEditar()) {
+                <div style="display:flex;gap:0.5rem;margin-bottom:0.35rem">
+                  <input class="input" placeholder="Escribe un comentario..." [ngModel]="commentText()" (ngModelChange)="commentText.set($event)" />
+                  <button type="button" class="btn btn-primary btn-sm" (click)="addComment()">Comentar</button>
+                </div>
+              }
+              @for (c of tarjeta.comentarios; track c.id) {
+                @if (usuario(c.autorId); as autor) {
+                  <div class="comment">
+                    <app-avatar [user]="autor" />
+                    <div class="comment-bubble">
+                      <strong>{{ autor.nombre }} <span class="time">· {{ c.creadoEn | date:'short' }}</span></strong>
+                      <div>{{ c.texto }}</div>
+                    </div>
+                  </div>
+                }
+              }
+            </section>
+          </div>
+
+          <aside class="detail-side">
+            <div class="side-box">
+              <h4>Responsables</h4>
+              <div class="wb-avatar-stack" style="margin-bottom:0.35rem">
+                @for (rid of tarjeta.responsableIds; track rid) {
+                  @if (usuario(rid); as u) {
+                    <app-avatar [user]="u" />
+                  }
+                }
+              </div>
+              @if (puedeEditar()) {
+                <div style="display:grid;gap:0.35rem;margin-top:0.5rem">
+                  @for (m of miembrosActivos(); track m.usuarioId) {
+                    @if (usuario(m.usuarioId); as u) {
+                      <label style="display:flex;align-items:center;gap:0.45rem;font-size:0.88rem">
+                        <input type="checkbox" [checked]="esResponsable(u.id)" (change)="alternarResponsable(u.id)" />
+                        {{ u.nombre }}
+                      </label>
+                    }
+                  }
+                </div>
+              } @else {
+                @for (rid of tarjeta.responsableIds; track rid) {
+                  @if (usuario(rid); as u) {
+                    <div class="muted">{{ u.nombre }}</div>
+                  }
+                }
+              }
+            </div>
+
+            <div class="side-box">
+              <h4>Fecha de vencimiento</h4>
+              @if (tarjeta.fechaVencimiento) {
+                <span class="due-pill" [style.background]="esVencida(tarjeta) ? '#fee2e2' : '#e0f2fe'" [style.color]="esVencida(tarjeta) ? '#dc2626' : '#0369a1'">
+                  {{ fechaLabel(tarjeta.fechaVencimiento) }}
+                  @if (esVencida(tarjeta)) { — Vencida }
+                </span>
+              } @else {
+                <span class="muted">Sin fecha</span>
+              }
+              @if (puedeEditar()) {
+                <input
+                  class="input"
+                  type="date"
+                  style="margin-top:0.55rem"
+                  [ngModel]="tarjeta.fechaVencimiento ?? ''"
+                  (ngModelChange)="cambiarFecha($event)"
+                />
+              }
+            </div>
+
+            <div class="side-box">
+              <h4>Etiquetas</h4>
+              <div class="etiqueta-row">
+                @for (eid of tarjeta.etiquetaIds; track eid) {
+                  @if (etiqueta(eid); as e) {
+                    <span class="etiqueta" [class]="e.color">{{ e.nombre }}</span>
+                  }
+                } @empty {
+                  <span class="muted">Sin etiquetas</span>
+                }
+              </div>
+              @if (puedeEditar()) {
+                <div style="display:grid;gap:0.35rem;margin-top:0.55rem">
+                  @for (e of etiquetas(); track e.id) {
+                    <label style="display:flex;align-items:center;gap:0.45rem;font-size:0.88rem">
+                      <input type="checkbox" [checked]="tieneEtiqueta(e.id)" (change)="alternarEtiqueta(e.id)" />
+                      <span class="etiqueta" [class]="e.color">{{ e.nombre }}</span>
+                    </label>
+                  }
+                </div>
+              }
+            </div>
+
+            @if (puedeEditar()) {
+              <div class="side-box">
+                <h4>Mover a otra lista</h4>
+                <select class="select" [ngModel]="tarjeta.listaId" (ngModelChange)="moverTarjetaSelect($event)">
+                  @for (l of listas(); track l.id) {
+                    <option [value]="l.id">{{ l.nombre }}</option>
+                  }
+                </select>
+              </div>
+            }
+          </aside>
+        </div>
+      </div>
+    </div>
+  }
+
+  <!-- Miembros -->
+  @if (mostrarMiembros()) {
+    <div class="overlay" (click)="mostrarMiembros.set(false)">
+      <div class="modal wide" (click)="$event.stopPropagation()">
+        <div class="modal-head">
+          <h2>Miembros del tablero</h2>
+          <button type="button" class="icon-btn" (click)="mostrarMiembros.set(false)">✕</button>
+        </div>
+
+        @if (esAdmin()) {
+          <h3 style="margin:0 0 0.55rem;font-size:0.95rem">Invitar a una persona</h3>
+          <div class="members-invite">
+            <input class="input" placeholder="correo@ejemplo.com" [ngModel]="inviteEmail()" (ngModelChange)="inviteEmail.set($event)" />
+            <select class="select" [ngModel]="inviteRol()" (ngModelChange)="inviteRol.set($event)">
+              @for (r of roles; track r) {
+                <option [ngValue]="r">{{ rolLabel[r] }}</option>
+              }
+            </select>
+            <button type="button" class="btn btn-primary" (click)="invitar()">Invitar</button>
+          </div>
+          @if (inviteError()) {
+            <div class="form-error" style="margin-bottom:0.85rem">{{ inviteError() }}</div>
+          }
+        }
+
+        <h3 style="margin:0 0 0.35rem;font-size:0.95rem">
+          Miembros ({{ miembrosActivos().length }}) e invitaciones
+        </h3>
+
+        @for (m of tablero.miembros; track m.usuarioId) {
+          @if (usuario(m.usuarioId); as u) {
+            <div class="member-row">
+              <div class="member-info">
+                <app-avatar [user]="u" />
+                <div>
+                  <strong>
+                    {{ u.nombre }}
+                    @if (store.sesion()?.id === u.id) { (tú) }
+                  </strong>
+                  <div class="muted">{{ u.email }}</div>
+                  @if (m.pendiente) {
+                    <span class="pending-tag">Invitación pendiente</span>
+                  }
+                </div>
+              </div>
+              <div style="display:flex;align-items:center;gap:0.45rem;position:relative">
+                @if (esAdmin() && !m.pendiente) {
+                  <button type="button" class="btn btn-secondary btn-sm" (click)="rolMenuUserId.set(rolMenuUserId() === u.id ? null : u.id)">
+                    {{ rolLabel[m.rol] }} ▾
+                  </button>
+                  @if (rolMenuUserId() === u.id) {
+                    <div class="role-menu" style="position:absolute;right:0;top:110%;z-index:5;width:280px">
+                      @for (r of roles; track r) {
+                        <button type="button" class="role-option" [class.active]="m.rol === r" (click)="cambiarRol(u.id, r)">
+                          <strong>{{ rolLabel[r] }}</strong>
+                          <span>{{ rolDesc[r] }}</span>
+                        </button>
+                      }
+                    </div>
+                  }
+                  <button type="button" class="icon-btn" title="Quitar" (click)="quitar(u.id)">✕</button>
+                } @else {
+                  <span class="role-badge" [class]="m.rol">{{ rolLabel[m.rol] }}</span>
+                }
+              </div>
+            </div>
+          }
+        }
+
+        <p class="field-hint" style="margin-top:0.85rem">
+          Solo los administradores pueden invitar, cambiar roles o quitar miembros. Debe quedar al menos un administrador en el tablero.
+        </p>
+      </div>
+    </div>
+  }
+
+  <!-- Historial -->
+  @if (mostrarHistorial()) {
+    <div class="overlay" style="justify-content:flex-end;place-items:stretch;padding:0" (click)="mostrarHistorial.set(false)">
+      <aside class="history-panel" (click)="$event.stopPropagation()">
+        <div class="history-head">
+          <h2 style="margin:0;font-size:1.05rem">Historial del tablero</h2>
+          <button type="button" class="icon-btn" (click)="mostrarHistorial.set(false)">✕</button>
+        </div>
+        <div class="history-body">
+          @for (grupo of ['hoy','ayer','anteriores']; track grupo) {
+            @if (historialTablero().filter(h => h.grupo === grupo); as items) {
+              @if (items.length) {
+                <div class="history-group">
+                  <h4>{{ grupo === 'hoy' ? 'HOY' : grupo === 'ayer' ? 'AYER' : 'ANTERIORES' }}</h4>
+                  @for (ev of items; track ev.id) {
+                    <div class="history-item">
+                      @if (usuario(ev.actorId); as actor) {
+                        <app-avatar [user]="actor" size="sm" />
+                      }
+                      <div>
+                        <p>{{ ev.texto }}</p>
+                        <div class="time">{{ ev.creadoEn | date:'d MMM y, h:mm a' }}</div>
+                      </div>
+                    </div>
+                  }
+                </div>
+              }
+            }
+          }
+        </div>
+      </aside>
+    </div>
+  }
+} @else {
+  <div class="page">
+    <p>Tablero no encontrado. <a routerLink="/tableros">Volver</a></p>
+  </div>
+}
