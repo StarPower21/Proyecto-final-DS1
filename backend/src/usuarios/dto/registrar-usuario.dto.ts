@@ -1,18 +1,8 @@
-import { IsEmail, IsNotEmpty, IsString, Matches, MaxLength, MinLength } from 'class-validator';
-
+import { IsEmail, IsNotEmpty, IsOptional, IsString, Matches, MaxLength, MinLength } from 'class-validator';
 export class RegistrarUsuarioDto {
-  @IsString()
-  @IsNotEmpty()
-  @Matches(/\S/, { message: 'El nombre no puede estar vacío' })
-  @MaxLength(100)
-  nombre!: string;
-
-  @IsEmail()
-  @MaxLength(150)
-  email!: string;
-
-  @IsString()
-  @MinLength(8, { message: 'La contraseña debe tener al menos 8 caracteres' })
-  @MaxLength(72, { message: 'La contraseña no puede superar 72 caracteres' })
-  contrasena!: string;
+ @IsString() @IsNotEmpty() @Matches(/\S/) @MaxLength(100) nombre!:string;
+ @IsOptional() @IsString() @Matches(/\S/) @MaxLength(100) nombres?:string;
+ @IsOptional() @IsString() @Matches(/\S/) @MaxLength(100) apellidos?:string;
+ @IsEmail() @MaxLength(150) email!:string;
+ @IsString() @MinLength(8) @MaxLength(72) contrasena!:string;
 }

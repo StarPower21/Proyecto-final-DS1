@@ -13,6 +13,8 @@ import {
   AsignarEtiquetasDto,
   AsignarResponsablesDto,
   CrearChecklistItemDto,
+  CrearLoteChecklistDto,
+  CopiarTarjetaDto,
   CrearComentarioDto,
   CrearTarjetaDto,
   MoverTarjetaDto,
@@ -56,8 +58,9 @@ export class TarjetasService {
     await this.permisos.exigirRol(usuarioId, tableroId, EDITORES);
 
     return this.dataSource.transaction(async (manager) => {
+      await this.bloquearTableroActivo(manager,tableroId,usuarioId);
       const [lista] = await this.bloquearListas(manager, tableroId, [listaId]);
-      const total = await manager.count(Tarjeta, { where: { listaId } });
+      const total = await manager.count(Tarjeta, { where: { listaId, archivada:false } });
       this.exigirCapacidad(lista, total);
 
       const tarjeta = await manager.save(
@@ -66,6 +69,7 @@ export class TarjetasService {
           titulo,
           descripcion: datos.descripcion?.trim() ? datos.descripcion : null,
           fechaVencimiento: datos.fechaVencimiento ? new Date(datos.fechaVencimiento) : null,
+          vencimientoConHora: !!datos.fechaVencimiento?.includes('T'),
           orden: total,
         }),
       );
@@ -84,8 +88,15 @@ export class TarjetasService {
     await this.permisos.exigirRol(usuarioId, tableroId, EDITORES);
 
     return this.dataSource.transaction(async (manager) => {
+      await this.bloquearTableroActivo(manager,tableroId,usuarioId);
+      await this.bloquearTarjeta(manager, tarjetaId);
+      await this.permisos.exigirRol(usuarioId, tableroId, EDITORES, {manager});
       const tarjeta = await this.cargarTarjeta(manager, tarjetaId);
       const cambios: string[] = [];
+      if (datos.cumplidaManual !== undefined && datos.cumplidaManual !== tarjeta.cumplidaManual) {
+        tarjeta.cumplidaManual = datos.cumplidaManual;
+        cambios.push(`${datos.cumplidaManual === null ? "restableció el cumplimiento automático de" : datos.cumplidaManual ? "marcó como cumplida" : "reabrió"} la tarjeta "${tarjeta.titulo}"`);
+      }
 
       if (datos.titulo !== undefined) {
         const titulo = requerirTexto(datos.titulo, 'El título de la tarjeta es obligatorio');
@@ -113,11 +124,33 @@ export class TarjetasService {
         }
       }
 
+      if (datos.fechaVencimiento !== undefined) {
+        tarjeta.vencimientoConHora = !!datos.fechaVencimiento?.includes('T');
+        if (!tarjeta.vencimientoConHora) tarjeta.recordatorioMinutos = null;
+        if (!tarjeta.fechaVencimiento) tarjeta.recordatorioMinutos = null;
+        cambios.push(`actualizó la planificación de "${tarjeta.titulo}"`);
+      }
+      if (datos.fechaInicio !== undefined) {
+        tarjeta.fechaInicio = datos.fechaInicio ? new Date(datos.fechaInicio) : null;
+        cambios.push(`actualizó el inicio de "${tarjeta.titulo}"`);
+      }
+      if (datos.recordatorioMinutos !== undefined) {
+        tarjeta.recordatorioMinutos = datos.recordatorioMinutos;
+        cambios.push(`actualizó el recordatorio de "${tarjeta.titulo}"`);
+      }
+      if (tarjeta.fechaInicio && tarjeta.fechaVencimiento && tarjeta.fechaInicio > tarjeta.fechaVencimiento)
+        throw new HttpException('La fecha de inicio no puede ser posterior al vencimiento', HttpStatus.BAD_REQUEST);
+      if (tarjeta.recordatorioMinutos != null && (!tarjeta.fechaVencimiento || !tarjeta.vencimientoConHora))
+        throw new HttpException('El recordatorio requiere vencimiento con hora', HttpStatus.BAD_REQUEST);
       if (cambios.length) {
         await manager.update(Tarjeta, tarjetaId, {
+          cumplidaManual: tarjeta.cumplidaManual,
           titulo: tarjeta.titulo,
           descripcion: tarjeta.descripcion,
           fechaVencimiento: tarjeta.fechaVencimiento,
+          fechaInicio: tarjeta.fechaInicio,
+          vencimientoConHora: tarjeta.vencimientoConHora,
+          recordatorioMinutos: tarjeta.recordatorioMinutos,
         });
         for (const texto of cambios) {
           await this.historial.registrar(manager, tableroId, usuarioId, texto);
@@ -146,7 +179,8 @@ export class TarjetasService {
     await this.permisos.exigirRol(usuarioId, tableroId, EDITORES);
 
     return this.dataSource.transaction(async (manager) => {
-      const previa = await manager.findOne(Tarjeta, { where: { id: tarjetaId } });
+      await this.bloquearTableroActivo(manager,tableroId,usuarioId);
+      const previa = await manager.findOne(Tarjeta, { where: { id: tarjetaId, archivada:false } });
       if (!previa) {
         throw new HttpException('Tarjeta no encontrada', HttpStatus.NOT_FOUND);
       }
@@ -163,7 +197,7 @@ export class TarjetasService {
       }
 
       // Releer ya con las listas bloqueadas por si otro usuario la movió mientras tanto.
-      const tarjeta = await manager.findOneOrFail(Tarjeta, { where: { id: tarjetaId } });
+      const tarjeta = await manager.findOneOrFail(Tarjeta, { where: { id: tarjetaId, archivada:false } });
       if (tarjeta.listaId !== origenId) {
         throw new HttpException(
           'La tarjeta fue movida por otro usuario; recarga el tablero',
@@ -172,7 +206,7 @@ export class TarjetasService {
       }
 
       const tarjetasDestino = await manager.find(Tarjeta, {
-        where: { listaId: destinoId },
+        where: { listaId: destinoId, archivada:false },
         order: { orden: 'ASC', id: 'ASC' },
       });
       if (cambiaDeLista) {
@@ -194,7 +228,7 @@ export class TarjetasService {
 
       if (cambiaDeLista) {
         const restoOrigen = await manager.find(Tarjeta, {
-          where: { listaId: origenId },
+          where: { listaId: origenId, archivada:false },
           order: { orden: 'ASC', id: 'ASC' },
         });
         for (const [indice, item] of restoOrigen.entries()) {
@@ -226,6 +260,9 @@ export class TarjetasService {
     const ids = [...new Set(datos.usuarioIds)];
 
     return this.dataSource.transaction(async (manager) => {
+      await this.bloquearTableroActivo(manager,tableroId,usuarioId);
+      await this.bloquearTarjeta(manager,tarjetaId);
+      await this.permisos.exigirRol(usuarioId,tableroId,EDITORES,{manager});
       const tarjeta = await this.cargarTarjeta(manager, tarjetaId);
       let usuarios: Usuario[] = [];
       if (ids.length) {
@@ -262,6 +299,9 @@ export class TarjetasService {
     const ids = [...new Set(datos.etiquetaIds)];
 
     return this.dataSource.transaction(async (manager) => {
+      await this.bloquearTableroActivo(manager,tableroId,usuarioId);
+      await this.bloquearTarjeta(manager,tarjetaId);
+      await this.permisos.exigirRol(usuarioId,tableroId,EDITORES,{manager});
       const tarjeta = await this.cargarTarjeta(manager, tarjetaId);
       const etiquetas = ids.length
         ? await manager.find(Etiqueta, { where: { id: In(ids), tableroId } })
@@ -294,6 +334,7 @@ export class TarjetasService {
     await this.permisos.exigirRol(usuarioId, tableroId, EDITORES);
 
     return this.dataSource.transaction(async (manager) => {
+      await this.bloquearTableroActivo(manager,tableroId,usuarioId);
       const tarjeta = await this.bloquearTarjeta(manager, tarjetaId);
       const total = await manager.count(ChecklistItem, { where: { tarjetaId } });
       const item = await manager.save(manager.create(ChecklistItem, { tarjetaId, texto, orden: total }));
@@ -317,6 +358,7 @@ export class TarjetasService {
     await this.permisos.exigirRol(usuarioId, tableroId, EDITORES);
 
     return this.dataSource.transaction(async (manager) => {
+      await this.bloquearTableroActivo(manager,tableroId,usuarioId);
       const tarjeta = await this.bloquearTarjeta(manager, tarjetaId);
       const item = await this.obtenerItem(manager, tarjetaId, itemId);
       if (datos.texto !== undefined) {
@@ -344,6 +386,7 @@ export class TarjetasService {
     await this.permisos.exigirRol(usuarioId, tableroId, EDITORES);
 
     return this.dataSource.transaction(async (manager) => {
+      await this.bloquearTableroActivo(manager,tableroId,usuarioId);
       const tarjeta = await this.bloquearTarjeta(manager, tarjetaId);
       const item = await this.obtenerItem(manager, tarjetaId, itemId);
       await manager.remove(item);
@@ -374,7 +417,8 @@ export class TarjetasService {
     await this.permisos.exigirRol(usuarioId, tableroId, EDITORES);
 
     return this.dataSource.transaction(async (manager) => {
-      const tarjeta = await manager.findOneOrFail(Tarjeta, { where: { id: tarjetaId } });
+      await this.bloquearTableroActivo(manager,tableroId,usuarioId);
+      const tarjeta = await this.bloquearTarjeta(manager, tarjetaId);
       const comentario = await manager.save(
         manager.create(Comentario, { tarjetaId, autor: { id: usuarioId } as Usuario, texto }),
       );
@@ -389,7 +433,53 @@ export class TarjetasService {
     });
   }
 
+  /** Lote de checklist: todas las líneas se guardan o ninguna. */
+  async crearLoteChecklist(tarjetaId: number, usuarioId: number, datos: CrearLoteChecklistDto) {
+    const textos = datos.textos.map(t => requerirTexto(t, 'El texto del elemento es obligatorio'));
+    const tableroId = await this.permisos.tableroDeTarjeta(tarjetaId);
+    await this.permisos.exigirRol(usuarioId, tableroId, EDITORES);
+    return this.dataSource.transaction(async manager => {
+      await this.bloquearTableroActivo(manager,tableroId,usuarioId);
+      const tarjeta = await this.bloquearTarjeta(manager, tarjetaId);
+      await this.permisos.exigirRol(usuarioId, tableroId, EDITORES, { manager });
+      const lista = await manager.findOneOrFail(Lista, { where: { id: tarjeta.listaId, tableroId } });
+      if (lista.archivada || lista.purgada) throw new HttpException('La lista está archivada', HttpStatus.CONFLICT);
+      const total = await manager.count(ChecklistItem, { where: { tarjetaId } });
+      const items = await manager.save(textos.map((texto, i) => manager.create(ChecklistItem, { tarjetaId, texto, hecho: false, orden: total + i })));
+      await this.historial.registrar(manager, tableroId, usuarioId, `agregó ${items.length} subtareas a "${tarjeta.titulo}"`);
+      return items.map(item => this.aItemDto(item));
+    });
+  }
+
+  /** Copia dentro del mismo tablero, conserva relaciones y reinicia el progreso. */
+  async copiar(tarjetaId: number, usuarioId: number, datos: CopiarTarjetaDto) {
+    const tableroId = await this.permisos.tableroDeTarjeta(tarjetaId);
+    await this.permisos.exigirRol(usuarioId, tableroId, EDITORES);
+    const titulo = requerirTexto(datos.titulo, 'El título es obligatorio');
+    return this.dataSource.transaction(async manager => {
+      await this.bloquearTableroActivo(manager,tableroId,usuarioId);
+      const previa = await manager.findOneOrFail(Tarjeta, { where: { id: tarjetaId, archivada:false } });
+      const listas = await this.bloquearListas(manager, tableroId, [previa.listaId, datos.listaDestinoId]);
+      const destino = listas.find(l => l.id === datos.listaDestinoId)!;
+      await this.bloquearTarjeta(manager, tarjetaId);
+      const original = await this.cargarTarjeta(manager, tarjetaId);
+      if (original.listaId !== previa.listaId) throw new HttpException('La tarjeta cambió de lista; recarga el tablero', HttpStatus.CONFLICT);
+      const total = await manager.count(Tarjeta, { where: { listaId: destino.id, archivada:false } });
+      this.exigirCapacidad(destino, total);
+      const copia = await manager.save(manager.create(Tarjeta, { listaId: destino.id, titulo, descripcion: original.descripcion, fechaVencimiento: original.fechaVencimiento, fechaInicio: original.fechaInicio, vencimientoConHora: original.vencimientoConHora, recordatorioMinutos: original.recordatorioMinutos, orden: total, responsables: original.responsables, etiquetas: original.etiquetas }));
+      const items = [...original.checklist].sort((a,b) => a.orden-b.orden || a.id-b.id);
+      if (items.length) await manager.save(items.map((item, orden) => manager.create(ChecklistItem, { tarjetaId: copia.id, texto: item.texto, hecho: false, orden })));
+      await this.historial.registrar(manager, tableroId, usuarioId, `copió "${original.titulo}" como "${titulo}" en "${destino.nombre}"`);
+      return aTarjetaDto(await this.cargarTarjeta(manager, copia.id));
+    });
+  }
+
   // ───────────────────────── Auxiliares ─────────────────────────
+
+  private async bloquearTableroActivo(manager:EntityManager,tableroId:number,usuarioId:number){
+    await manager.query('SELECT id FROM public.tableros WHERE id=$1 FOR UPDATE',[tableroId]);
+    await this.permisos.exigirRol(usuarioId,tableroId,EDITORES,{manager});
+  }
 
   /** RF-08 / RN: una lista en su límite rechaza nuevas tarjetas con un error claro. */
   private exigirCapacidad(lista: Lista, totalActual: number) {
@@ -424,23 +514,26 @@ export class TarjetasService {
       if (lista.tableroId !== tableroId) {
         throw new HttpException('La lista no pertenece a este tablero', HttpStatus.BAD_REQUEST);
       }
-      if (lista.archivada) {
+      if (lista.archivada || lista.purgada) {
         throw new HttpException('La lista está archivada', HttpStatus.CONFLICT);
       }
     }
     return listas;
   }
 
-  private bloquearTarjeta(manager: EntityManager, tarjetaId: number) {
-    return manager.findOneOrFail(Tarjeta, {
-      where: { id: tarjetaId },
-      lock: { mode: 'pessimistic_write' },
-    });
+  private async bloquearTarjeta(manager: EntityManager, tarjetaId: number) {
+    const previa=await manager.findOne(Tarjeta,{where:{id:tarjetaId,archivada:false}});
+    if(!previa)throw new HttpException('Tarjeta no encontrada',HttpStatus.NOT_FOUND);
+    const lista=await manager.findOne(Lista,{where:{id:previa.listaId,archivada:false,purgada:false},lock:{mode:'pessimistic_write'}});
+    if(!lista)throw new HttpException('La lista está archivada',HttpStatus.CONFLICT);
+    const tarjeta=await manager.findOne(Tarjeta,{where:{id:tarjetaId,listaId:lista.id,archivada:false},lock:{mode:'pessimistic_write'}});
+    if(!tarjeta)throw new HttpException('Tarjeta archivada o movida',HttpStatus.CONFLICT);
+    return tarjeta;
   }
 
   private async cargarTarjeta(manager: EntityManager, tarjetaId: number) {
     const tarjeta = await manager.findOne(Tarjeta, {
-      where: { id: tarjetaId },
+      where: { id: tarjetaId, archivada:false },
       relations: { responsables: true, etiquetas: true, checklist: true },
     });
     if (!tarjeta) {

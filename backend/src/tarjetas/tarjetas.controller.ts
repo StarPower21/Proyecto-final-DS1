@@ -1,15 +1,6 @@
 import { Body, Controller, Delete, Get, Param, ParseIntPipe, Patch, Post, Put } from '@nestjs/common';
 import { TarjetasService } from './tarjetas.service';
-import {
-  ActualizarChecklistItemDto,
-  ActualizarTarjetaDto,
-  AsignarEtiquetasDto,
-  AsignarResponsablesDto,
-  CrearChecklistItemDto,
-  CrearComentarioDto,
-  CrearTarjetaDto,
-  MoverTarjetaDto,
-} from './dto/tarjetas.dto';
+import { ActualizarChecklistItemDto, ActualizarTarjetaDto, AsignarEtiquetasDto, AsignarResponsablesDto, CopiarTarjetaDto, CrearChecklistItemDto, CrearComentarioDto, CrearLoteChecklistDto, CrearTarjetaDto, MoverTarjetaDto } from './dto/tarjetas.dto';
 import { ReordenarDto } from '../listas/dto/listas.dto';
 import { UsuarioActual } from '../auth/usuario-actual.decorator';
 import type { UsuarioAutenticado } from '../auth/auth.types';
@@ -28,7 +19,10 @@ export class TarjetasController {
   }
 
   @Get('tarjetas/:id')
-  obtenerDetalle(@Param('id', ParseIntPipe) id: number, @UsuarioActual() usuario: UsuarioAutenticado) {
+  obtenerDetalle(
+    @Param('id', ParseIntPipe) id: number,
+    @UsuarioActual() usuario: UsuarioAutenticado,
+  ) {
     return this.tarjetasService.obtenerDetalle(id, usuario.id);
   }
 
@@ -86,6 +80,24 @@ export class TarjetasController {
     return this.tarjetasService.crearItemChecklist(id, usuario.id, datos);
   }
 
+  @Post('tarjetas/:id/checklist/lote')
+  crearLoteChecklist(
+    @Param('id', ParseIntPipe) id: number,
+    @UsuarioActual() usuario: UsuarioAutenticado,
+    @Body() datos: CrearLoteChecklistDto,
+  ) {
+    return this.tarjetasService.crearLoteChecklist(id, usuario.id, datos);
+  }
+
+  @Post('tarjetas/:id/copiar')
+  copiar(
+    @Param('id', ParseIntPipe) id: number,
+    @UsuarioActual() usuario: UsuarioAutenticado,
+    @Body() datos: CopiarTarjetaDto,
+  ) {
+    return this.tarjetasService.copiar(id, usuario.id, datos);
+  }
+
   @Patch('tarjetas/:id/checklist/:itemId')
   actualizarItemChecklist(
     @Param('id', ParseIntPipe) id: number,
@@ -106,7 +118,10 @@ export class TarjetasController {
   }
 
   @Get('tarjetas/:id/comentarios')
-  listarComentarios(@Param('id', ParseIntPipe) id: number, @UsuarioActual() usuario: UsuarioAutenticado) {
+  listarComentarios(
+    @Param('id', ParseIntPipe) id: number,
+    @UsuarioActual() usuario: UsuarioAutenticado,
+  ) {
     return this.tarjetasService.listarComentarios(id, usuario.id);
   }
 

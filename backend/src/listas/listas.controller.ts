@@ -1,6 +1,6 @@
-import { Body, Controller, Get, Param, ParseIntPipe, Patch, Post } from '@nestjs/common';
+import { Body, Controller, Get, Param, ParseIntPipe, Patch, Post, Query } from '@nestjs/common';
 import { ListasService } from './listas.service';
-import { ActualizarListaDto, CrearListaDto, ReordenarDto } from './dto/listas.dto';
+import { ActualizarListaDto, CopiarListaDto, CrearListaDto, MoverTodasDto, OrdenarTarjetasDto, ReordenarDto } from './dto/listas.dto';
 import { UsuarioActual } from '../auth/usuario-actual.decorator';
 import type { UsuarioAutenticado } from '../auth/auth.types';
 
@@ -9,8 +9,8 @@ export class ListasController {
   constructor(private readonly listasService: ListasService) {}
 
   @Get()
-  listar(@Param('tableroId', ParseIntPipe) tableroId: number, @UsuarioActual() usuario: UsuarioAutenticado) {
-    return this.listasService.listar(tableroId, usuario.id);
+  listar(@Param('tableroId', ParseIntPipe) tableroId: number, @UsuarioActual() usuario: UsuarioAutenticado, @Query('archivadas') archivadas?: string) {
+    return this.listasService.listar(tableroId, usuario.id, archivadas === 'true');
   }
 
   @Post()
@@ -22,7 +22,7 @@ export class ListasController {
     return this.listasService.crear(tableroId, usuario.id, datos);
   }
 
-  /** Renombrar y/o cambiar el límite WIP. */
+  /** Renombrar, cambiar el color y/o cambiar el límite WIP. */
   @Patch(':listaId')
   actualizar(
     @Param('tableroId', ParseIntPipe) tableroId: number,
@@ -50,5 +50,25 @@ export class ListasController {
     @UsuarioActual() usuario: UsuarioAutenticado,
   ) {
     return this.listasService.archivar(tableroId, listaId, usuario.id);
+  }
+
+  @Post(':listaId/copiar')
+  copiar(@Param('tableroId', ParseIntPipe) tableroId: number, @Param('listaId', ParseIntPipe) listaId: number, @UsuarioActual() usuario: UsuarioAutenticado, @Body() datos: CopiarListaDto) {
+    return this.listasService.copiar(tableroId, listaId, usuario.id, datos);
+  }
+
+  @Patch(':listaId/mover-todas')
+  moverTodas(@Param('tableroId', ParseIntPipe) tableroId: number, @Param('listaId', ParseIntPipe) listaId: number, @UsuarioActual() usuario: UsuarioAutenticado, @Body() datos: MoverTodasDto) {
+    return this.listasService.moverTodas(tableroId, listaId, usuario.id, datos);
+  }
+
+  @Patch(':listaId/ordenar-tarjetas')
+  ordenarTarjetas(@Param('tableroId', ParseIntPipe) tableroId: number, @Param('listaId', ParseIntPipe) listaId: number, @UsuarioActual() usuario: UsuarioAutenticado, @Body() datos: OrdenarTarjetasDto) {
+    return this.listasService.ordenarTarjetas(tableroId, listaId, usuario.id, datos);
+  }
+
+  @Patch(':listaId/restaurar')
+  restaurar(@Param('tableroId', ParseIntPipe) tableroId: number, @Param('listaId', ParseIntPipe) listaId: number, @UsuarioActual() usuario: UsuarioAutenticado) {
+    return this.listasService.restaurar(tableroId, listaId, usuario.id);
   }
 }

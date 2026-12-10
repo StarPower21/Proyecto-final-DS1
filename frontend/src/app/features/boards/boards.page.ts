@@ -4,20 +4,22 @@ import { RouterLink } from '@angular/router';
 import { ROL_LABEL, RolMiembro, Tablero } from '../../core/models';
 import { WorkboardStore } from '../../core/workboard.store';
 import { AppHeader } from '../../shared/app-header';
+import { WbDialog,WbDialogService } from '../../shared/wb-dialog';
 import { Avatar } from '../../shared/avatar';
 
 @Component({
   selector: 'app-boards-page',
   standalone: true,
-  imports: [AppHeader, RouterLink, FormsModule, Avatar],
+  imports: [AppHeader, RouterLink, FormsModule, Avatar,WbDialog],
   styles: [`
     .board-wrap { position: relative; min-width: 0; display: grid; }
     .board-menu-trigger { position: absolute; top: 16px; right: 16px; z-index: 2; }
-    .board-menu { position: absolute; top: 48px; right: 16px; z-index: 10; background: white; border: 1px solid #d1d5db; border-radius: 8px; padding: 4px; box-shadow: 0 4px 12px #0002; }
-    .board-menu button { display: block; width: 100%; text-align: left; padding: 9px 12px; background: transparent; border: 0; cursor: pointer; color: #1f2937; }
-    .board-menu button:hover { background: #f3f4f6; }
+    .board-menu { position: absolute; top: 48px; right: 16px; z-index: 10; background: var(--wb-surface); border: 1px solid var(--wb-border); border-radius: 8px; padding: 4px; box-shadow: 0 4px 12px #0002; }
+    .board-menu button { display: block; width: 100%; text-align: left; padding: 9px 12px; background: transparent; border: 0; cursor: pointer; color: var(--wb-text); }
+    .board-menu button:hover { background: var(--wb-bg); }
   `],
   template: `
+    <app-wb-dialog />
     <div class="app-shell">
       <app-header />
       <main class="page" (click)="menuId.set(null)" (keydown.escape)="menuId.set(null)">
@@ -33,6 +35,7 @@ import { Avatar } from '../../shared/avatar';
           <button type="button" class="tab" [class.active]="tab() === 'archivados'" (click)="tab.set('archivados')">
             Archivados ({{ archivados().length }})
           </button>
+          <button type="button" class="tab" [class.active]="tab() === 'papelera'" (click)="tab.set('papelera')">Papelera ({{ papelera().length }})</button>
         </div>
 
         @if (store.errorTableros(); as mensaje) {
@@ -66,11 +69,16 @@ import { Avatar } from '../../shared/avatar';
               <button type="button" class="icon-btn board-menu-trigger" aria-label="Opciones del tablero" [attr.aria-expanded]="menuId() === tablero.id" [disabled]="gestionando()" (click)="abrirMenu($event, tablero.id)">⋯</button>
               @if (menuId() === tablero.id) {
                 <div class="board-menu" (click)="$event.stopPropagation()">
-                  @if (tablero.archivado) {
+                  @if (tablero.eliminado) {
+                    <button type="button" (click)="gestionar(tablero, 'recuperar')">Recuperar a archivados</button>
+                    <button type="button" style="color:var(--wb-danger)" (click)="gestionar(tablero, 'purgar')">Eliminar definitivamente de WorkBoard</button>
+                  } @else if (tablero.archivado) {
                     <button type="button" (click)="gestionar(tablero, 'restaurar')">Restaurar tablero</button>
+                    <button type="button" style="color:var(--wb-danger)" (click)="gestionar(tablero, 'eliminar')">Eliminar tablero</button>
                   } @else {
                     <button type="button" (click)="gestionar(tablero, 'renombrar')">Renombrar</button>
                     <button type="button" (click)="gestionar(tablero, 'archivar')">Archivar tablero</button>
+                    <button type="button" style="color:var(--wb-danger)" (click)="gestionar(tablero, 'eliminar')">Eliminar tablero</button>
                   }
                 </div>
               }
@@ -78,6 +86,7 @@ import { Avatar } from '../../shared/avatar';
             </div>
           }
         </div>
+      @if(store.toast(); as msg){<div class="toast" role="status">{{msg}}</div>}
       </main>
     </div>
 
@@ -112,7 +121,8 @@ import { Avatar } from '../../shared/avatar';
 })
 export class BoardsPage implements OnInit {
   readonly store = inject(WorkboardStore);
-  readonly tab = signal<'activos' | 'archivados'>('activos');
+  readonly dialog=inject(WbDialogService);
+  readonly tab = signal<'activos' | 'archivados' | 'papelera'>('activos');
   readonly mostrarCrear = signal(false);
   nombreNuevo = '';
   readonly creando = signal(false);
@@ -124,20 +134,20 @@ export class BoardsPage implements OnInit {
     this.menuId.update(actual => actual === id ? null : id);
   }
 
-  async gestionar(tablero: Tablero, accion: 'renombrar' | 'archivar' | 'restaurar'): Promise<void> {
+  async gestionar(tablero: Tablero, accion: 'renombrar' | 'archivar' | 'restaurar' | 'eliminar' | 'recuperar' | 'purgar'): Promise<void> {
     if (this.gestionando() || this.creando() || this.cargando()) return;
     this.menuId.set(null);
     let nombre = '';
     if (accion === 'renombrar') {
-      nombre = window.prompt('Nuevo nombre del tablero', tablero.nombre)?.trim() ?? '';
+      nombre = (await this.dialog.preguntar('Nuevo nombre del tablero', tablero.nombre))?.trim() ?? '';
       if (!nombre || nombre === tablero.nombre) return;
-      if (nombre.length > 100) { window.alert('Máximo 100 caracteres.'); return; }
+      if (nombre.length > 100) { this.store.mostrarToast('Máximo 100 caracteres.'); return; }
     }
-    if (accion === 'archivar' && !window.confirm('¿Archivar este tablero? Podrás restaurarlo después.')) return;
+    if(accion==='purgar' && (!tablero.eliminado || !await this.dialog.confirmar('¿Eliminar definitivamente de WorkBoard? No podrás recuperarlo. Se conservarán los datos e historial para auditoría.'))) return;
     this.gestionando.set(true);
     try {
       if (!await this.store.gestionarTableroReal(tablero.id, accion, nombre)) {
-        window.alert(this.store.errorTableros() ?? 'No se pudo completar la operación.');
+        this.store.mostrarToast(this.store.errorTableros() ?? 'No se pudo completar la operación.');
       }
     } finally { this.gestionando.set(false); }
   }
@@ -153,18 +163,19 @@ export class BoardsPage implements OnInit {
   readonly activos = computed(() =>
     this.store
       .tableros()
-      .filter((t) => !t.archivado && this.esMiembro(t))
+      .filter((t) => !t.archivado && !t.eliminado && this.esMiembro(t))
       .sort((a, b) => a.nombre.localeCompare(b.nombre)),
   );
 
   readonly archivados = computed(() =>
     this.store
       .tableros()
-      .filter((t) => t.archivado && this.esMiembro(t))
+      .filter((t) => t.archivado && !t.eliminado && this.esMiembro(t))
       .sort((a, b) => a.nombre.localeCompare(b.nombre)),
   );
 
-  readonly visibles = computed(() => (this.tab() === 'activos' ? this.activos() : this.archivados()));
+  readonly papelera = computed(()=>this.store.tableros().filter(t=>t.eliminado && this.rol(t)==='admin').sort((a,b)=>a.nombre.localeCompare(b.nombre)));
+  readonly visibles = computed(() => this.tab()==='papelera'?this.papelera():this.tab()==='activos'?this.activos():this.archivados());
 
   abrirCrear(): void {
     this.nombreNuevo = '';
@@ -180,7 +191,7 @@ export class BoardsPage implements OnInit {
     this.creando.set(true);
     try {
       if (await this.store.crearTableroReal(this.nombreNuevo)) this.mostrarCrear.set(false);
-      else window.alert(this.store.errorTableros() ?? "No se pudo crear el tablero.");
+      else this.store.mostrarToast(this.store.errorTableros() ?? "No se pudo crear el tablero.");
     } finally {
       this.creando.set(false);
     }

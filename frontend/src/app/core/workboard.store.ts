@@ -5,6 +5,10 @@ import { WorkboardApiService } from './api/workboard-api.service';
 import { environment } from './environment';
 import {
   ChecklistItem,
+  tarjetaCumplida,
+  COLOR_LISTA_PREDETERMINADO,
+  esColorListaValido,
+  normalizarColorLista,
   Comentario,
   ETIQUETAS_SEED,
   Etiqueta,
@@ -103,16 +107,17 @@ export class WorkboardStore {
     return this.tarjetasDeLista(listaId).filter((t) => this.coincideFiltro(t, filtros));
   }
 
-  async iniciarSesion(email: string, contrasena: string): Promise<{ ok: true } | { ok: false; error: string }> {
+  async iniciarSesion(email: string, contrasena: string): Promise<{ ok: true; reto?:string } | { ok: false; error: string }> {
     if (this.useApi) {
       try {
         const respuesta = await firstValueFrom(this.api.login(email.trim().toLowerCase(), contrasena));
+        if ('requiereCodigo' in respuesta) return {ok:true,reto:respuesta.reto};
         localStorage.setItem(STORAGE_TOKEN, respuesta.token);
         this.establecerUsuarioReal(respuesta.usuario);
         return { ok: true };
       } catch (error) {
         return { ok: false, error: error instanceof HttpErrorResponse && error.status === 401
-          ? 'Correo o contraseña incorrectos.' : 'No se pudo iniciar sesión. Verifica la conexión y los datos.' };
+          ? 'Correo o contraseña incorrectos.' : error instanceof HttpErrorResponse && typeof error.error?.message==='string' ? error.error.message : 'No se pudo iniciar sesión. Verifica la conexión y los datos.' };
       }
     }
     // RF-01: error genérico sin revelar qué dato falló.
@@ -128,7 +133,12 @@ export class WorkboardStore {
     return { ok: true };
   }
 
-  async registrar(nombre: string, email: string, contrasena: string, confirmar: string): Promise<{ ok: true } | { ok: false; error: string }> {
+  async verificarCodigo(reto:string,codigo:string):Promise<{ok:true}|{ok:false;error:string}> {
+    try {const r=await firstValueFrom(this.api.verificarCodigo(reto,codigo));localStorage.setItem(STORAGE_TOKEN,r.token);this.establecerUsuarioReal(r.usuario);return {ok:true};}
+    catch(e){return {ok:false,error:e instanceof HttpErrorResponse&&typeof e.error?.message==='string'?e.error.message:'No se pudo verificar el código.'};}
+  }
+
+  async registrar(nombre: string, email: string, contrasena: string, confirmar: string,nombres?:string,apellidos?:string): Promise<{ ok: true } | { ok: false; error: string }> {
     if (!nombre.trim() || !email.trim() || !contrasena) {
       return { ok: false, error: 'Completa todos los campos.' };
     }
@@ -140,14 +150,13 @@ export class WorkboardStore {
     }
     if (this.useApi) {
       try {
-        await firstValueFrom(this.api.registrar(nombre.trim(), email.trim().toLowerCase(), contrasena));
+        await firstValueFrom(this.api.registrar(nombre.trim(), email.trim().toLowerCase(), contrasena,nombres,apellidos));
       } catch (error) {
         const mensaje = error instanceof HttpErrorResponse ? error.error?.message : null;
         return { ok: false, error: Array.isArray(mensaje) ? mensaje.join(' ') :
           typeof mensaje === 'string' ? mensaje : 'No se pudo registrar el usuario.' };
       }
-      const resultado = await this.iniciarSesion(email, contrasena);
-      return resultado.ok ? resultado : { ok: false, error: 'Cuenta creada. Inicia sesión desde el formulario de acceso.' };
+      return {ok:true};
     }
     if (this.usuarios().some((u) => u.email.toLowerCase() === email.trim().toLowerCase())) {
       return { ok: false, error: 'El email ya está registrado.' };
@@ -171,6 +180,15 @@ export class WorkboardStore {
     this.guardarSesion(usuario);
   }
 
+  async actualizarPerfil(datos:{nombre:string;nombres?:string;apellidos?:string;correoRecordatorios:boolean;correoInvitaciones:boolean}):Promise<boolean> {
+    const token=localStorage.getItem(STORAGE_TOKEN);
+    try {
+      const d=await firstValueFrom(this.api.actualizarPerfil(datos));
+      if(!token || localStorage.getItem(STORAGE_TOKEN)!==token) return false;
+      const u={...d,iniciales:this.iniciales(d.nombre),color:this.sesion()?.color??'#2563eb'};
+      this.usuarios.update(us=>us.map(x=>x.id===u.id?u:x)); this.guardarSesion(u); return true;
+    } catch(e) {this.mostrarToast(this.mensajeTableros(e));return false;}
+  }
   async validarSesion(): Promise<boolean> {
     if (!this.useApi) return this.autenticado();
     if (!localStorage.getItem(STORAGE_TOKEN)) {
@@ -178,7 +196,7 @@ export class WorkboardStore {
       return false;
     }
     try {
-      const usuario = await firstValueFrom(this.api.usuarioActual());
+      const usuario = await firstValueFrom(this.api.perfil());
       this.establecerUsuarioReal(usuario);
       return true;
     } catch {
@@ -227,18 +245,18 @@ export class WorkboardStore {
     if (!token || !this.sesion()) return false;
     type Persona = { id: number; nombre: string; email: string };
     type Tag = { id: number; nombre: string; color: Etiqueta['color'] };
-    type Card = { id: number; listaId: number; titulo: string; descripcion: string | null; fechaVencimiento: string | null; orden: number; responsables: Persona[]; etiquetas: Tag[]; checklist: {id:number; texto:string; hecho:boolean}[] };
-    type Detail = { id:number; nombre:string; archivado:boolean; miembros: {usuarioId:number; nombre:string; email:string; rol:RolMiembro}[]; etiquetas:Tag[]; listas: {id:number; nombre:string; limite:number|null; orden:number; tarjetas:Card[]}[] };
+    type Card = { id: number; listaId: number; titulo: string; descripcion: string | null; fechaVencimiento: string | null; fechaInicio?: string|null; vencimientoConHora?:boolean; recordatorioMinutos?:number|null; cumplidaManual?:boolean|null; orden: number; totalComentarios?: number; responsables: Persona[]; etiquetas: Tag[]; checklist: {id:number; texto:string; hecho:boolean}[] };
+    type Detail = { id:number; nombre:string; archivado:boolean; listaFinalId?:number|null; miembros: {usuarioId:number; nombre:string; email:string; rol:RolMiembro}[]; etiquetas:Tag[]; listas: {id:number; nombre:string; color?:string; limite:number|null; orden:number; tarjetas:Card[]}[] };
     try {
       const d = await firstValueFrom(this.api.detalleTablero(id)) as Detail;
       if (localStorage.getItem(STORAGE_TOKEN) !== token) return false;
       const users = new Map(this.usuarios().map(u => [u.id,u]));
       for (const m of d.miembros) if (!users.has(m.usuarioId)) users.set(m.usuarioId, {id:m.usuarioId,nombre:m.nombre,email:m.email,iniciales:this.iniciales(m.nombre),color:'#2563eb'});
       this.usuarios.set([...users.values()]);
-      this.tableros.update(ts => [...ts.filter(t=>t.id!==id), {id:d.id,nombre:d.nombre,archivado:d.archivado,creadorId:0,miembros:d.miembros.map(m=>({usuarioId:m.usuarioId,rol:m.rol}))}]);
-      this.listas.set(d.listas.map(l=>({id:String(l.id),tableroId:id,nombre:l.nombre,limite:l.limite,orden:l.orden})));
+      this.tableros.update(ts => [...ts.filter(t=>t.id!==id), {id:d.id,nombre:d.nombre,archivado:d.archivado,listaFinalId:d.listaFinalId??null,creadorId:0,miembros:d.miembros.map(m=>({usuarioId:m.usuarioId,rol:m.rol}))}]);
+      this.listas.set(d.listas.map(l=>({id:String(l.id),tableroId:id,nombre:l.nombre,color:normalizarColorLista(l.color),limite:l.limite,orden:l.orden})));
       this.etiquetas.set(d.etiquetas.map(e=>({...e,id:String(e.id)})));
-      this.tarjetas.set(d.listas.flatMap(l=>l.tarjetas.map(t=>({id:String(t.id),listaId:String(l.id),titulo:t.titulo,descripcion:t.descripcion??'',fechaVencimiento:t.fechaVencimiento?.slice(0,10)??null,orden:t.orden,responsableIds:t.responsables.map(u=>u.id),etiquetaIds:t.etiquetas.map(e=>String(e.id)),checklist:t.checklist.map(c=>({...c,id:String(c.id)})),comentarios:[]}))));
+      this.tarjetas.set(d.listas.flatMap(l=>l.tarjetas.map(t=>({id:String(t.id),listaId:String(l.id),titulo:t.titulo,descripcion:t.descripcion??'',fechaVencimiento:t.vencimientoConHora ? t.fechaVencimiento : t.fechaVencimiento?.slice(0,10)??null,fechaInicio:t.fechaInicio??null,recordatorioMinutos:t.recordatorioMinutos??null,cumplidaManual:t.cumplidaManual??null,orden:t.orden,responsableIds:t.responsables.map(u=>u.id),etiquetaIds:t.etiquetas.map(e=>String(e.id)),checklist:t.checklist.map(c=>({...c,id:String(c.id)})),comentarios:[],totalComentarios:t.totalComentarios??0}))));
       return true;
     } catch (e) { this.mostrarToast(this.mensajeTableros(e)); return false; }
   }
@@ -255,7 +273,7 @@ export class WorkboardStore {
     const token = localStorage.getItem(STORAGE_TOKEN);
     if (!usuario || !token) return;
     this.errorTableros.set(null);
-    type Resumen = { id: number; nombre: string; archivado: boolean; rol: RolMiembro };
+    type Resumen = { id: number; nombre: string; archivado: boolean; eliminado?:boolean; rol: RolMiembro; miembros?: {usuarioId:number;nombre:string;email:string;rol:RolMiembro}[] };
     type Miembro = { usuarioId: number; nombre: string; email: string; rol: RolMiembro };
     try {
       const [activos, archivados] = await Promise.all([
@@ -267,7 +285,9 @@ export class WorkboardStore {
       const tableros = await Promise.all(resumenes.map(async (r): Promise<Tablero> => {
         let miembros: MiembroTablero[] = [{ usuarioId: usuario.id, rol: r.rol }];
         try {
-          const detalle = await firstValueFrom(this.api.detalleTablero(r.id)) as { miembros: Miembro[] };
+          if (r.eliminado) return {id:r.id,nombre:r.nombre,archivado:true,eliminado:true,creadorId:0,miembros};
+          const detalle = {miembros:r.miembros ?? []} as {miembros:Miembro[]};
+          if (!detalle.miembros.length) return {id:r.id,nombre:r.nombre,archivado:r.archivado,eliminado:r.eliminado,creadorId:0,miembros};
           miembros = detalle.miembros.map(m => {
             if (!usuarios.has(m.usuarioId)) usuarios.set(m.usuarioId, {
               id: m.usuarioId, nombre: m.nombre, email: m.email,
@@ -279,7 +299,7 @@ export class WorkboardStore {
           // El resumen sigue siendo válido aunque el detalle no esté disponible.
         }
         return { id: r.id, nombre: r.nombre, archivado: r.archivado,
-          creadorId: 0, miembros };
+          creadorId: 0, eliminado:r.eliminado??false, miembros };
       }));
       if (localStorage.getItem(STORAGE_TOKEN) !== token) return;
       this.usuarios.set([...usuarios.values()]);
@@ -295,9 +315,10 @@ export class WorkboardStore {
     const token = localStorage.getItem(STORAGE_TOKEN);
     this.errorTableros.set(null);
     try {
-      await firstValueFrom(this.api.crearTablero(nombre.trim()));
+      const r=await firstValueFrom(this.api.crearTablero(nombre.trim())) as {id:number;nombre:string;archivado:boolean;rol:RolMiembro};
       if (localStorage.getItem(STORAGE_TOKEN) !== token) return false;
-      await this.cargarMisTableros();
+      const u=this.sesion();if(!u)return false;
+      this.tableros.update(ts=>[...ts,{id:r.id,nombre:r.nombre,archivado:false,creadorId:u.id,miembros:[{usuarioId:u.id,rol:'admin'}]}]);
       return true;
     } catch (error) {
       if (localStorage.getItem(STORAGE_TOKEN) === token) this.errorTableros.set(this.mensajeTableros(error));
@@ -305,10 +326,12 @@ export class WorkboardStore {
     }
   }
 
-  async gestionarTableroReal(id: number, accion: 'renombrar' | 'archivar' | 'restaurar', nombre = ''): Promise<boolean> {
+  async gestionarTableroReal(id: number, accion: 'renombrar' | 'archivar' | 'restaurar' | 'eliminar' | 'recuperar' | 'purgar', nombre = ''): Promise<boolean> {
     if (!this.esAdmin(id)) return false;
     if (!this.useApi) {
-      if (accion === 'renombrar') this.renombrarTablero(id, nombre);
+      if (accion === 'purgar') this.tableros.update(ts=>ts.filter(t=>t.id!==id));
+      else if (accion === 'renombrar') this.renombrarTablero(id, nombre);
+      else if (accion === 'eliminar' || accion === 'recuperar') this.tableros.update(ts=>ts.map(t=>t.id===id?{...t,archivado:true,eliminado:accion==='eliminar'}:t));
       else this.tableros.update(ts => ts.map(t => t.id === id ? {...t, archivado: accion === 'archivar'} : t));
       return true;
     }
@@ -316,12 +339,14 @@ export class WorkboardStore {
     if (!token) return false;
     this.errorTableros.set(null);
     try {
-      if (accion === 'renombrar') await firstValueFrom(this.api.renombrarTablero(id, nombre.trim()));
+      if (accion === 'purgar') await firstValueFrom(this.api.purgarTablero(id));
+      else if (accion === 'renombrar') await firstValueFrom(this.api.renombrarTablero(id, nombre.trim()));
       else if (accion === 'archivar') await firstValueFrom(this.api.archivarTablero(id));
+      else if (accion === 'eliminar' || accion === 'recuperar') await firstValueFrom(this.api.papeleraTablero(id, accion==='recuperar'));
       else await firstValueFrom(this.api.restaurarTablero(id));
       if (localStorage.getItem(STORAGE_TOKEN) !== token) return false;
-      this.tableros.update(ts => ts.map(t => t.id !== id ? t : accion === 'renombrar' ? {...t, nombre: nombre.trim()} : {...t, archivado: accion === 'archivar'}));
-      await this.cargarMisTableros();
+      if (accion==='purgar') this.tableros.update(ts=>ts.filter(t=>t.id!==id));
+      else this.tableros.update(ts => ts.map(t => t.id !== id ? t : accion === 'renombrar' ? {...t, nombre: nombre.trim()} : accion==='eliminar'||accion==='recuperar'?{...t,archivado:true,eliminado:accion==='eliminar'}:{...t, archivado: accion === 'archivar'}));
       return true;
     } catch (error) {
       if (localStorage.getItem(STORAGE_TOKEN) === token) this.errorTableros.set(this.mensajeTableros(error));
@@ -348,9 +373,9 @@ export class WorkboardStore {
     const base = this.listas().length;
     this.listas.update((l) => [
       ...l,
-      { id: `l-${id}-1`, tableroId: id, nombre: 'Por hacer', limite: null, orden: base },
-      { id: `l-${id}-2`, tableroId: id, nombre: 'En progreso', limite: null, orden: base + 1 },
-      { id: `l-${id}-3`, tableroId: id, nombre: 'Hecho', limite: null, orden: base + 2 },
+      { id: `l-${id}-1`, tableroId: id, nombre: 'Por hacer', color: COLOR_LISTA_PREDETERMINADO, limite: null, orden: base },
+      { id: `l-${id}-2`, tableroId: id, nombre: 'En progreso', color: COLOR_LISTA_PREDETERMINADO, limite: null, orden: base + 1 },
+      { id: `l-${id}-3`, tableroId: id, nombre: 'Hecho', color: COLOR_LISTA_PREDETERMINADO, limite: null, orden: base + 2 },
     ]);
     this.agregarHistorial(id, `${user.nombre} creó el tablero «${tablero.nombre}».`);
     return tablero;
@@ -374,7 +399,7 @@ export class WorkboardStore {
     if (!this.puedeGestionarEstructura(tableroId) || !nombre.trim()) return;
     const orden = this.listasDeTablero(tableroId).length;
     const id = `l-${Date.now()}`;
-    this.listas.update((l) => [...l, { id, tableroId, nombre: nombre.trim(), limite: null, orden }]);
+    this.listas.update((l) => [...l, { id, tableroId, nombre: nombre.trim(), color: COLOR_LISTA_PREDETERMINADO, limite: null, orden }]);
     const user = this.sesion();
     if (user) {
       this.agregarHistorial(tableroId, `${user.nombre} creó la lista «${nombre.trim()}».`);
@@ -385,6 +410,18 @@ export class WorkboardStore {
     const lista = this.listas().find((l) => l.id === listaId);
     if (!lista || !this.puedeGestionarEstructura(lista.tableroId) || !nombre.trim()) return;
     this.listas.update((l) => l.map((x) => (x.id === listaId ? { ...x, nombre: nombre.trim() } : x)));
+  }
+
+  /** Solo para el modo local; en modo API se utiliza PATCH y se recarga el tablero. */
+  cambiarColorListaLocal(listaId: string, color: string): boolean {
+    if (this.useApi || !esColorListaValido(color)) return false;
+    const lista = this.listas().find(l => l.id === listaId);
+    if (!lista || lista.archivada || !this.esAdmin(lista.tableroId) || this.tableroPorId(lista.tableroId)?.archivado) return false;
+    const nuevo = normalizarColorLista(color);
+    if (normalizarColorLista(lista.color) === nuevo) return true;
+    this.listas.update(listas => listas.map(l => l.id === listaId ? { ...l, color: nuevo } : l));
+    this.agregarHistorial(lista.tableroId, `cambió el color de la lista «${lista.nombre}» a ${nuevo}`);
+    return true;
   }
 
   definirLimite(listaId: string, limite: number | null): { ok: true } | { ok: false; error: string } {
@@ -616,7 +653,7 @@ export class WorkboardStore {
     if (!tarjeta || !texto.trim()) return;
     const lista = this.listas().find((l) => l.id === tarjeta.listaId);
     if (!lista || !this.puedeEditarTarjetas(lista.tableroId)) return;
-    const item: ChecklistItem = { id: `ch-${Date.now()}`, texto: texto.trim(), hecho: false };
+    const item: ChecklistItem = { id: `ch-${crypto.randomUUID()}`, texto: texto.trim(), hecho: false };
     this.tarjetas.update((list) =>
       list.map((t) => (t.id === tarjetaId ? { ...t, checklist: [...t.checklist, item] } : t)),
     );
@@ -704,6 +741,9 @@ export class WorkboardStore {
   }
 
   private coincideFiltro(tarjeta: Tarjeta, filtros: FiltrosTablero): boolean {
+    const completa = tarjetaCumplida(tarjeta);
+    if (filtros.cumplimiento === 'completa' && !completa) return false;
+    if (filtros.cumplimiento === 'pendiente' && completa) return false;
     if (filtros.texto) {
       const q = filtros.texto.toLowerCase();
       const hay =
@@ -729,12 +769,12 @@ export class WorkboardStore {
 
   estadoVencimiento(fecha: string | null): 'vencida' | 'hoy' | 'semana' | 'futura' | 'ninguna' {
     if (!fecha) return 'ninguna';
-    const d = new Date(fecha);
+    const d = /^\d{4}-\d{2}-\d{2}$/.test(fecha) ? new Date(`${fecha}T00:00:00`) : new Date(fecha);
     const now = new Date();
     const start = new Date(now.getFullYear(), now.getMonth(), now.getDate());
     const end = new Date(d.getFullYear(), d.getMonth(), d.getDate());
     const diff = Math.round((end.getTime() - start.getTime()) / 86400000);
-    if (diff < 0) return 'vencida';
+    if (diff < 0 || (fecha.includes('T') && d.getTime()<now.getTime())) return 'vencida';
     if (diff === 0) return 'hoy';
     if (diff <= 7) return 'semana';
     return 'futura';
@@ -831,9 +871,9 @@ export class WorkboardStore {
 
   private seedListas(): Lista[] {
     return [
-      { id: 'l1', tableroId: 1, nombre: 'Por hacer', limite: 5, orden: 0 },
-      { id: 'l2', tableroId: 1, nombre: 'En progreso', limite: 4, orden: 1 },
-      { id: 'l3', tableroId: 1, nombre: 'Hecho', limite: null, orden: 2 },
+      { id: 'l1', tableroId: 1, nombre: 'Por hacer', color: COLOR_LISTA_PREDETERMINADO, limite: 5, orden: 0 },
+      { id: 'l2', tableroId: 1, nombre: 'En progreso', color: COLOR_LISTA_PREDETERMINADO, limite: 4, orden: 1 },
+      { id: 'l3', tableroId: 1, nombre: 'Hecho', color: COLOR_LISTA_PREDETERMINADO, limite: null, orden: 2 },
     ];
   }
 

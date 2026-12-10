@@ -1,3 +1,4 @@
+<app-wb-dialog />
 @if (cargando()) {
   <div class="page">Cargando tablero...</div>
 } @else if (errorCarga()) {
@@ -7,7 +8,6 @@
     <app-header />
 
     <main class="page">
-      @if (faseApi) { <p class="muted">Integración en curso: listas, límites y creación y movimiento de tarjetas disponibles. Detalles de tarjetas, miembros e historial pendientes.</p> }
       <div class="board-toolbar">
         <div class="board-title-wrap">
           @if (editandoNombre()) {
@@ -15,7 +15,7 @@
             <button type="button" class="btn btn-primary btn-sm" (click)="guardarNombre()">Guardar</button>
           } @else {
             <h1>{{ tablero.nombre }}</h1>
-            @if (esAdmin() && !faseApi) {
+            @if (puedeGestionar()) {
               <button type="button" class="icon-btn" title="Renombrar" (click)="empezarEditarNombre()">✎</button>
             }
           }
@@ -33,12 +33,9 @@
             }
           </div>
           <button type="button" class="btn btn-secondary btn-sm" (click)="mostrarMiembros.set(true)">
-            Miembros ({{ miembrosActivos().length }})
+            Compartir ({{ miembrosActivos().length }})
           </button>
-          <button type="button" class="btn btn-secondary btn-sm" [disabled]="faseApi" (click)="mostrarHistorial.set(true)">Historial</button>
-          @if (esAdmin() && !faseApi) {
-            <button type="button" class="btn btn-secondary btn-sm" (click)="archivarTablero()">Archivar tablero</button>
-          }
+          <button type="button" class="btn btn-secondary btn-sm wb-board-menu-button" (click)="abrirMenuTablero()" aria-label="Abrir menú del tablero" [attr.aria-expanded]="mostrarMenuTablero()">⋯ Menú del tablero @if(avisos().length){ <span aria-label="Recordatorios pendientes">({{avisos().length}} avisos)</span> }</button>
         </div>
       </div>
 
@@ -77,6 +74,9 @@
           <option value="sin_fecha">Sin fecha</option>
         </select>
 
+        <select class="select" style="width:auto" aria-label="Estado del checklist" [ngModel]="filtros().cumplimiento ?? ''" (ngModelChange)="setCumplimiento($event)">
+          <option value="">Cumplimiento</option><option value="completa">Cumplidas</option><option value="pendiente">Pendientes</option>
+        </select>
         @if (filtros().responsableId; as rid) {
           @if (usuario(rid); as u) {
             <span class="filter-chip">Responsable: {{ u.nombre }}</span>
@@ -102,7 +102,7 @@
         </div>
       }
 
-      <div class="kanban">
+      <div class="kanban" (scroll)="cerrarMenuLista()">
         @for (lista of listas(); track lista.id) {
           <section
             class="lista"
@@ -118,24 +118,25 @@
               </div>
               @if (puedeGestionar()) {
                 <div class="lista-menu">
-                  <button type="button" class="icon-btn" (click)="toggleMenuLista(lista.id)">⋯</button>
-                  @if (menuListaId() === lista.id) {
-                    <div class="menu-pop">
-                      <button type="button" (click)="renombrarLista(lista)">Renombrar lista</button>
-                      <button type="button" (click)="abrirLimite(lista)">Definir límite de tarjetas</button>
-                      <button type="button" [disabled]="faseApi" (click)="moverLista(lista, -1)">Mover lista a la izquierda</button>
-                      <button type="button" [disabled]="faseApi" (click)="moverLista(lista, 1)">Mover lista a la derecha</button>
-                      <button type="button" class="danger" (click)="archivarLista(lista)">Archivar lista</button>
-                    </div>
-                  }
+                  <button type="button" class="icon-btn" [attr.aria-label]="'Opciones de ' + lista.nombre"
+                    [attr.aria-expanded]="menuListaId() === lista.id"
+                    (click)="toggleMenuLista(lista.id, $event)">⋯</button>
                 </div>
               }
             </div>
 
+            <div class="wb-lista-color" [style.background-color]="colorLista(lista)" [attr.title]="'Color de lista: ' + colorLista(lista)" aria-hidden="true"></div>
+
             @for (tarjeta of tarjetasFiltradas(lista.id); track tarjeta.id) {
+              <div class="wb-card-wrap">
+              <button type="button" class="wb-card-check" [attr.aria-pressed]="completa(tarjeta)" [attr.aria-label]="completa(tarjeta)?'Reabrir tarjeta':'Marcar tarjeta cumplida'" [disabled]="!puedeEditar()||ocupado()||!faseApi" (click)="cambiarCumplimiento(tarjeta)">{{completa(tarjeta)?'✓':''}}</button>
               <button
                 type="button"
                 class="tarjeta"
+                [attr.data-tarjeta-id]="tarjeta.id"
+                [class.wb-tarjeta-coloreada]="listaPersonalizada(lista)"
+                [style.background-color]="listaPersonalizada(lista) ? colorLista(lista) : null"
+                [style.--wb-card-text]="textoColor(colorLista(lista))"
                 [class.vencida]="esVencida(tarjeta)"
                 [class.dragging]="draggingId() === tarjeta.id"
                 [draggable]="puedeEditar()"
@@ -146,13 +147,14 @@
                 <div class="etiqueta-row">
                   @for (eid of tarjeta.etiquetaIds; track eid) {
                     @if (etiqueta(eid); as e) {
-                      <span class="etiqueta" [class]="e.color">{{ e.nombre }}</span>
+                      <span class="etiqueta" [class]="e.color" [style.background-color]="colorEtiqueta(e.color)" [style.color]="textoEtiqueta(e.color)">{{ e.nombre }}</span>
                     }
                   }
                 </div>
                 <p class="tarjeta-title">{{ tarjeta.titulo }}</p>
                 <div class="tarjeta-meta">
                   <div class="meta-left">
+                    @if (completa(tarjeta)) { <span class="wb-completa">✓ Cumplida</span> }
                     @if (tarjeta.fechaVencimiento) {
                       <span [class.vencida]="esVencida(tarjeta)">
                         {{ fechaLabel(tarjeta.fechaVencimiento) }}
@@ -162,8 +164,8 @@
                     @if (tarjeta.checklist.length) {
                       <span>☐ {{ checklistDone(tarjeta) }}/{{ tarjeta.checklist.length }}</span>
                     }
-                    @if (tarjeta.comentarios.length) {
-                      <span>💬 {{ tarjeta.comentarios.length }}</span>
+                    @if ((tarjeta.totalComentarios ?? tarjeta.comentarios.length)) {
+                      <span>💬 {{ tarjeta.totalComentarios ?? tarjeta.comentarios.length }}</span>
                     }
                   </div>
                   <div class="wb-avatar-stack">
@@ -175,6 +177,11 @@
                   </div>
                 </div>
               </button>
+              @if(faseApi&&puedeEditar()){
+                <button type="button" class="wb-card-menu-trigger" [attr.aria-label]="'Opciones de tarjeta ' + tarjeta.titulo" title="Acciones de tarjeta" [attr.aria-expanded]="menuTarjetaId() === tarjeta.id" (click)="toggleMenuTarjeta(tarjeta.id, $event)">⋯</button>
+              }
+              @if(completa(tarjeta)&&listaFinal()&&tarjeta.listaId!==listaFinal()?.id&&puedeEditar()){<button type="button" class="btn btn-secondary btn-sm wb-card-final" [disabled]="ocupado()" (click)="enviarFinal(tarjeta)">Enviar a {{listaFinal()?.nombre}}</button>}
+              </div>
             } @empty {
               @if (hayFiltros()) {
                 <div class="empty-lista">Ninguna tarjeta coincide</div>
@@ -200,7 +207,7 @@
 
         @if (puedeGestionar()) {
           @if (mostrarNuevaLista()) {
-            <div class="lista" style="background:#fff">
+            <div class="lista" style="background:var(--wb-surface)">
               <div class="field">
                 <input class="input" placeholder="Nombre de la lista" [ngModel]="nuevaListaNombre()" (ngModelChange)="nuevaListaNombre.set($event)" (keydown.enter)="crearLista()" />
               </div>
@@ -217,8 +224,244 @@
     </main>
   </div>
 
+  <!-- Acciones rápidas de tarjeta, fuera del área de desplazamiento del Kanban. -->
+  @if (tarjetaMenuActiva(); as tarjeta) {
+    <div class="wb-menu-capa" (click)="cerrarMenuListaConFoco()" (keydown.escape)="cerrarMenuListaConFoco()">
+      <div class="menu-pop wb-menu-flotante" role="group" aria-label="Acciones de la tarjeta" (click)="$event.stopPropagation()"
+        [style.left.px]="menuListaPosicion().left" [style.top.px]="menuListaPosicion().top"
+        [style.bottom.px]="menuListaPosicion().bottom" [style.max-height.px]="menuListaPosicion().maxHeight">
+        <div class="wb-menu-titulo"><span>Acciones de tarjeta</span><button type="button" aria-label="Cerrar menú" (click)="cerrarMenuListaConFoco()">✕</button></div>
+        <button type="button" (click)="cerrarMenuLista(); abrirTarjeta(tarjeta)" [disabled]="ocupado()">Abrir tarjeta</button>
+        <button type="button" (click)="cerrarMenuListaConFoco(); renombrarTarjetaRapida(tarjeta)" [disabled]="ocupado()">Editar título</button>
+        <button type="button" (click)="cerrarMenuLista(); abrirTarjeta(tarjeta, 'etiquetas')" [disabled]="ocupado()">Editar etiquetas</button>
+        <button type="button" (click)="cerrarMenuLista(); abrirTarjeta(tarjeta, 'miembros')" [disabled]="ocupado()">Cambiar responsables</button>
+        <button type="button" (click)="cerrarMenuLista(); abrirTarjeta(tarjeta, 'fechas')" [disabled]="ocupado()">Editar fechas</button>
+        <button type="button" (click)="cerrarMenuLista(); abrirTarjeta(tarjeta, 'mover')" [disabled]="ocupado()">Mover tarjeta</button>
+        <button type="button" (click)="cerrarMenuLista(); abrirTarjeta(tarjeta, 'copiar')" [disabled]="ocupado()">Copiar tarjeta</button>
+        <button type="button" (click)="cerrarMenuListaConFoco(); cambiarCumplimiento(tarjeta)" [disabled]="ocupado()">{{ completa(tarjeta) ? 'Reabrir tarjeta' : 'Marcar cumplida' }}</button>
+        <hr />
+        <button type="button" (click)="cerrarMenuListaConFoco(); archivarTarjeta(tarjeta)" [disabled]="ocupado()">Archivar tarjeta</button>
+        <button type="button" (click)="abrirArchivadas('tarjetas')" [disabled]="ocupado()">Ver elementos archivados</button>
+      </div>
+    </div>
+  }
+
+  <!-- Menú flotante fuera del Kanban para no ampliar su área de scroll. -->
+  @if (listaMenuActiva(); as lista) {
+    <div class="wb-menu-capa" (click)="cerrarMenuLista()" (keydown.escape)="cerrarMenuListaConFoco()">
+      <div class="menu-pop wb-menu-flotante" role="group" aria-label="Acciones de la lista" (click)="$event.stopPropagation()"
+        [style.left.px]="menuListaPosicion().left"
+        [style.top.px]="menuListaPosicion().top"
+        [style.bottom.px]="menuListaPosicion().bottom"
+        [style.max-height.px]="menuListaPosicion().maxHeight">
+        <div class="wb-menu-titulo"><span>Acciones de la lista</span><button type="button" aria-label="Cerrar menú" (click)="cerrarMenuListaConFoco()">✕</button></div>
+        <button type="button" [disabled]="ocupado() || tablero.archivado || limiteAlcanzado(lista)" (click)="abrirCrearTarjeta(lista)">Añadir tarjeta</button>
+        <button type="button" [disabled]="ocupado() || tablero.archivado" (click)="renombrarLista(lista)">Renombrar lista</button>
+        @if (faseApi) {
+          <button type="button" [disabled]="ocupado() || tablero.archivado" (click)="abrirAccionLista(lista, 'copiar')">Copiar lista</button>
+          <button type="button" [disabled]="ocupado() || tablero.archivado || listas().length < 2" (click)="abrirAccionLista(lista, 'posicion')">Mover lista a posición…</button>
+          <button type="button" [disabled]="ocupado() || tablero.archivado || listas().length < 2" (click)="abrirAccionLista(lista, 'mover')">Mover todas las tarjetas</button>
+          <button type="button" [disabled]="ocupado() || tablero.archivado" (click)="abrirAccionLista(lista, 'ordenar')">Ordenar tarjetas por…</button>
+        }
+        <button type="button" [disabled]="ocupado() || tablero.archivado || listas()[0]?.id === lista.id" (click)="moverLista(lista, -1)">Mover lista a la izquierda</button>
+        <button type="button" [disabled]="ocupado() || tablero.archivado || listas()[listas().length - 1]?.id === lista.id" (click)="moverLista(lista, 1)">Mover lista a la derecha</button>
+        <hr />
+        <button type="button" [disabled]="ocupado() || tablero.archivado" (click)="abrirColorLista(lista)">Cambiar color</button>
+        <button type="button" [disabled]="ocupado() || tablero.archivado" (click)="abrirLimite(lista)">Definir límite de tarjetas</button>
+        <hr />
+        <button type="button" class="danger" [disabled]="ocupado() || tablero.archivado" (click)="archivarLista(lista)">Archivar lista</button>
+        @if (faseApi) { <button type="button" (click)="abrirArchivadas('listas')" [disabled]="ocupado()">Ver listas archivadas</button> }
+      </div>
+    </div>
+  }
+
+  @if(mostrarCumplidas()) {
+    <div class="overlay" (click)="mostrarCumplidas.set(false)"><div class="modal" role="dialog" aria-modal="true" aria-label="Cumplidas por mover" (click)="$event.stopPropagation()" (keydown.escape)="mostrarCumplidas.set(false)"><div class="modal-head"><h2>Cumplidas por mover</h2><button type="button" class="icon-btn" aria-label="Cerrar" (click)="mostrarCumplidas.set(false)">✕</button></div><p class="muted">Las tarjetas permanecen en su lista hasta que las muevas a {{listaFinal()?.nombre}}.</p>@for(t of pendientesFinal();track t.id){<div class="wb-agenda-item"><span>{{t.titulo}} · {{listaDeTarjeta(t)?.nombre}}</span>@if(puedeEditar()){<button type="button" class="btn btn-secondary btn-sm" [disabled]="ocupado()" (click)="enviarFinal(t)">Mover</button>}</div>}@empty{<p>No hay tarjetas cumplidas por mover.</p>}</div></div>
+  }
   @if (store.toast(); as msg) {
     <div class="toast">{{ msg }}</div>
+  }
+
+  @if (accionLista(); as accion) {
+    @if (listaAccion(); as lista) {
+      <div class="overlay wb-color-overlay" (click)="cerrarAccionLista()">
+        <div class="modal wb-color-modal" role="dialog" aria-modal="true" aria-label="Acciones de lista" (click)="$event.stopPropagation()" (keydown.escape)="cerrarAccionLista()">
+          <div class="modal-head"><div><h2>@switch (accion) { @case ('copiar') { Copiar lista } @case ('mover') { Mover todas las tarjetas } @case ('posicion') { Mover lista } @case ('ordenar') { Ordenar tarjetas } }</h2><p class="muted">{{ lista.nombre }}</p></div><button type="button" class="icon-btn" [disabled]="ocupado()" (click)="cerrarAccionLista()">✕</button></div>
+          <div class="wb-color-cuerpo">
+            @switch (accion) {
+              @case ('copiar') {
+                <div class="field"><label for="wb-copia">Nombre de la copia</label><input id="wb-copia" class="input" maxlength="100" [ngModel]="nombreCopia()" (ngModelChange)="nombreCopia.set($event)" [disabled]="ocupado()" /></div>
+                <p class="muted">Se copiarán las tarjetas, responsables, etiquetas y checklist al mismo tablero. No se copiarán comentarios ni historial.</p>
+              }
+              @case ('mover') {
+                <div class="field"><label for="wb-destino">Lista de destino</label><select id="wb-destino" class="input" [ngModel]="destinoTodas()" (ngModelChange)="destinoTodas.set($event)" [disabled]="ocupado()"><option value="">Selecciona una lista</option>@for (l of listas(); track l.id) { @if (l.id !== lista.id) { <option [value]="l.id">{{ l.nombre }}</option> } }</select></div>
+                <p class="muted">Las tarjetas conservarán su información y heredarán el color de destino. El servidor rechazará la operación completa si supera el límite WIP.</p>
+              }
+              @case ('posicion') {
+                <div class="field"><label for="wb-posicion">Nueva posición</label><select id="wb-posicion" class="input" [ngModel]="nuevaPosicion()" (ngModelChange)="nuevaPosicion.set($event)" [disabled]="ocupado()">@for (l of listas(); track l.id; let i = $index) { <option [ngValue]="i">{{ i + 1 }} — {{ l.nombre }}</option> }</select></div>
+              }
+              @case ('ordenar') {
+                <div class="field"><label for="wb-criterio">Criterio</label><select id="wb-criterio" class="input" [ngModel]="criterioOrden()" (ngModelChange)="criterioOrden.set($event)" [disabled]="ocupado()"><option value="titulo">Título (A–Z)</option><option value="creacion">Más antiguas primero</option><option value="creacion_desc">Más recientes primero</option><option value="vencimiento">Vencimiento más próximo (sin fecha al final)</option></select></div>
+              }
+            }
+          </div>
+          <div class="modal-actions"><button type="button" class="btn btn-secondary" [disabled]="ocupado()" (click)="cerrarAccionLista()">Cancelar</button><button type="button" class="btn btn-primary" [disabled]="ocupado() || (accion === 'copiar' && !nombreCopia().trim()) || (accion === 'mover' && !destinoTodas())" (click)="ejecutarAccionLista()">{{ ocupado() ? 'Guardando…' : 'Confirmar' }}</button></div>
+        </div>
+      </div>
+    }
+  }
+
+  <!-- Menú general: agrupa las funciones que ya existen y mantiene privacidad del tablero. -->
+  <dialog #panelMenuTablero class="wb-board-drawer" aria-labelledby="wb-menu-tablero-titulo" (cancel)="$event.preventDefault(); cerrarMenuTablero()">
+    @if (mostrarMenuTablero()) {
+      <div class="wb-drawer-head">
+        <h2 id="wb-menu-tablero-titulo">{{ menuTableroSeccion() === 'etiquetas' ? 'Etiquetas del tablero' : menuTableroSeccion() === 'configuracion' ? 'Configuración del tablero' : 'Menú del tablero' }}</h2>
+        <button type="button" class="icon-btn" aria-label="Cerrar menú del tablero" (click)="cerrarMenuTablero()">✕</button>
+      </div>
+      <div class="wb-drawer-body">
+        @if (menuTableroSeccion() !== 'principal') {
+          <button type="button" class="btn btn-secondary btn-sm" (click)="menuTableroSeccion.set('principal')">← Volver al menú</button>
+        }
+        @switch (menuTableroSeccion()) {
+          @case ('principal') {
+            <p class="wb-drawer-caption">{{ tablero.nombre }}</p>
+            <div class="wb-drawer-links">
+              <button type="button" class="btn btn-secondary" (click)="cerrarMenuTablero(); abrirHistorial()">Actividad e historial</button>
+              @if (faseApi && puedeEditar()) {
+                <button type="button" class="btn btn-secondary" (click)="abrirArchivadas()">Elementos archivados</button>
+              }
+              <button type="button" class="btn btn-secondary" (click)="menuTableroSeccion.set('etiquetas')">Etiquetas</button>
+              <button type="button" class="btn btn-secondary" (click)="cerrarMenuTablero(); mostrarPlanificador.set(true)">Planificador</button>
+              <button type="button" class="btn btn-secondary" (click)="cerrarMenuTablero(); mostrarAvisos.set(true)">Recordatorios ({{ avisos().length }})</button>
+              @if (listaFinal()) { <button type="button" class="btn btn-secondary" (click)="cerrarMenuTablero(); mostrarCumplidas.set(true)">Cumplidas por mover</button> }
+              <button type="button" class="btn btn-secondary" (click)="menuTableroSeccion.set('configuracion')">Información y configuración</button>
+            </div>
+            @if (puedeGestionar()) { <button type="button" class="btn btn-secondary wb-archive-danger" (click)="cerrarMenuTablero(); archivarTablero()" [disabled]="ocupado()">Archivar tablero</button> }
+          }
+          @case ('etiquetas') {
+            <p class="muted">Etiquetas disponibles. Puedes crearlas y asignarlas al editar una tarjeta.</p>
+            <div class="etiqueta-row">
+              @for (e of etiquetas(); track e.id) { <span class="etiqueta" [class]="e.color" [style.background-color]="colorEtiqueta(e.color)" [style.color]="textoEtiqueta(e.color)">{{ e.nombre }}</span> }
+              @empty { <p class="muted">Aún no hay etiquetas.</p> }
+            </div>
+          }
+          @case ('configuracion') {
+            <p><strong>Tablero:</strong> {{ tablero.nombre }}</p>
+            <p><strong>Visibilidad:</strong> privado. Solo los miembros autorizados pueden acceder.</p>
+            <p><strong>Listas activas:</strong> {{ listas().length }}</p>
+            @if (rol(); as r) { <p><strong>Tu rol:</strong> {{ rolLabel[r] }}</p> }
+            @if (puedeGestionar()) {
+              @if (faseApi) {
+                <div class="field"><label for="wb-menu-lista-final">Lista final</label><select id="wb-menu-lista-final" class="select" [ngModel]="listaFinal()?.id ?? ''" (ngModelChange)="definirListaFinal($event)" [disabled]="ocupado()"><option value="">Sin definir</option>@for(l of listas();track l.id){<option [value]="l.id">{{l.nombre}}</option>}</select></div>
+              }
+            }
+          }
+        }
+      </div>
+    }
+  </dialog>
+
+  <!-- Archivo reversible y eliminación lógica definitiva son operaciones distintas. -->
+  <dialog #panelArchivados class="wb-board-drawer" aria-labelledby="wb-archivados-titulo" (cancel)="$event.preventDefault(); cerrarArchivadas()">
+    @if (mostrarArchivadas()) {
+      <div class="wb-drawer-head"><h2 id="wb-archivados-titulo">Elementos archivados</h2><button type="button" class="icon-btn" aria-label="Cerrar elementos archivados" (click)="cerrarArchivadas()" [disabled]="ocupado()">✕</button></div>
+      <div class="wb-drawer-body">
+        <p class="muted">Restaura elementos para volver a trabajar con ellos. La eliminación definitiva manual está reservada al administrador. Si la limpieza automática está activada, las tarjetas y listas archivadas se retiran de la aplicación tras 30 días. Las listas incluyen sus tarjetas; los tableros no caducan.</p>
+        <div class="wb-archive-tabs" role="group" aria-label="Tipo de elemento archivado">
+          <button type="button" class="btn btn-secondary" [attr.aria-pressed]="pestanaArchivados() === 'tarjetas'" (click)="pestanaArchivados.set('tarjetas')">Tarjetas ({{ archivadasTarjeta().length }})</button>
+          @if (puedeGestionar()) { <button type="button" class="btn btn-secondary" [attr.aria-pressed]="pestanaArchivados() === 'listas'" (click)="pestanaArchivados.set('listas')">Listas ({{ archivadasLista().length }})</button> }
+        </div>
+        <div class="field"><label for="wb-buscar-archivados">Buscar elementos archivados</label><input id="wb-buscar-archivados" class="input" type="search" placeholder="Buscar por nombre…" [ngModel]="buscarArchivado()" (ngModelChange)="buscarArchivado.set($event)" /></div>
+        @if (mensajeArchivados()) { <p class="wb-archive-note" role="status">{{ mensajeArchivados() }}</p> }
+        @if (cargandoArchivadas()) { <p role="status">Cargando elementos archivados…</p> }
+        @else if (errorArchivadas()) { <p class="form-error" role="alert">No se pudieron cargar los elementos.</p><button type="button" class="btn btn-secondary" (click)="abrirArchivadas()">Reintentar</button> }
+        @else if (pestanaArchivados() === 'tarjetas') {
+          @for (t of tarjetasArchivadasFiltradas(); track t.id) {
+            <article class="wb-archived-item">
+              <strong>{{ t.titulo }}</strong><span class="muted">Lista original: {{ t.lista }}</span>
+              @if(t.archivadaEn){<span class="muted">Archivada: {{ t.archivadaEn | date:"dd/MM/yyyy HH:mm" }}</span>}
+              @if(t.purgaDesde){<span class="muted">Retirada automática desde: {{ t.purgaDesde | date:"dd/MM/yyyy HH:mm" }}</span>}
+              @if (t.listaArchivada) { <p class="wb-archive-note">Primero debe restaurarse la lista original. @if (puedeGestionar()) { <button type="button" class="linkish" (click)="buscarArchivado.set(''); pestanaArchivados.set('listas')">Ver listas</button> }</p> }
+              <div class="wb-archived-actions">
+                <button type="button" class="btn btn-secondary btn-sm" [disabled]="ocupado() || t.listaArchivada" (click)="gestionarTarjetaArchivada(t.id, 'restaurar')">Restaurar</button>
+                @if (puedeGestionar()) { <button type="button" class="btn btn-secondary btn-sm wb-archive-danger" [disabled]="ocupado()" (click)="gestionarTarjetaArchivada(t.id, 'purgar')">Eliminar definitivamente</button> }
+              </div>
+            </article>
+          } @empty { <p class="wb-archive-note">{{ buscarArchivado().trim() ? 'No hay tarjetas que coincidan con la búsqueda.' : 'No hay tarjetas archivadas individualmente. Las tarjetas ocultas por una lista archivada vuelven al restaurar esa lista.' }}</p> }
+        } @else if (puedeGestionar()) {
+          @for (l of listasArchivadasFiltradas(); track l.id) {
+            <article class="wb-archived-item">
+              <div class="wb-archive-list-color" [style.background-color]="l.color" aria-hidden="true"></div>
+              <strong>{{ l.nombre }}</strong><span class="muted">Lista archivada</span>
+              @if(l.archivadaEn){<span class="muted">Archivada: {{ l.archivadaEn | date:"dd/MM/yyyy HH:mm" }}</span>}
+              @if(l.purgaDesde){<span class="muted">Retirada automática desde: {{ l.purgaDesde | date:"dd/MM/yyyy HH:mm" }} (incluye sus tarjetas)</span>}
+              <div class="wb-archived-actions">
+                <button type="button" class="btn btn-secondary btn-sm" [disabled]="ocupado()" (click)="recuperarLista(l.id)">Restaurar</button>
+                <button type="button" class="btn btn-secondary btn-sm wb-archive-danger" [disabled]="ocupado()" (click)="eliminarListaDefinitiva(l.id)">Eliminar definitivamente</button>
+              </div>
+            </article>
+          } @empty { <p class="wb-archive-note">{{ buscarArchivado().trim() ? 'No hay listas que coincidan con la búsqueda.' : 'No hay listas archivadas.' }}</p> }
+        }
+      </div>
+      <div class="wb-drawer-foot"><button type="button" class="btn btn-secondary" (click)="cerrarArchivadas()" [disabled]="ocupado()">Volver al tablero</button></div>
+    }
+  </dialog>
+
+  <!-- Color de lista: la vista previa no modifica los datos hasta guardar. -->
+  @if (mostrarColorLista(); as lista) {
+    <div class="overlay wb-color-overlay" (click)="cerrarColorLista()">
+      <div class="modal wb-color-modal" role="dialog" aria-modal="true" aria-labelledby="wb-color-titulo" (click)="$event.stopPropagation()" (keydown.escape)="cerrarColorLista()">
+        <div class="modal-head">
+          <div>
+            <h2 id="wb-color-titulo">Cambiar color de lista</h2>
+            <p class="muted">Lista: {{ lista.nombre }}</p>
+          </div>
+          <button type="button" class="icon-btn" aria-label="Cerrar" [disabled]="ocupado()" (click)="cerrarColorLista()">✕</button>
+        </div>
+        <div class="wb-color-cuerpo">
+          <p class="field-hint">Todas las tarjetas de esta lista heredarán el color elegido.</p>
+          <div class="wb-color-paleta" role="group" aria-label="Paleta de colores">
+            @for (color of paletaColores; track color) {
+              <button type="button" class="wb-color-opcion"
+                [style.background-color]="color" [style.color]="textoColor(color)"
+                [attr.aria-label]="'Elegir ' + color" [attr.title]="color"
+                [attr.aria-pressed]="colorValido() && colorVistaPrevia() === color"
+                [disabled]="ocupado()" (click)="seleccionarColor(color)">
+                @if (colorValido() && colorVistaPrevia() === color) { ✓ }
+              </button>
+            }
+          </div>
+          <div class="field">
+            <label for="wb-color-hex">Color personalizado</label>
+            <div class="wb-color-personalizado">
+              <input type="color" [value]="colorVistaPrevia()" aria-label="Selector visual RGB"
+                [disabled]="ocupado()" (input)="seleccionarColor($any($event.target).value)" />
+              <input id="wb-color-hex" class="input" type="text" maxlength="7" placeholder="#RRGGBB"
+                [ngModel]="colorEdicion()" (ngModelChange)="seleccionarColor($event)"
+                [disabled]="ocupado()" [attr.aria-invalid]="!colorValido()" spellcheck="false" />
+            </div>
+            @if (!colorValido()) {
+              <p class="form-error" role="alert">El color debe tener el formato hexadecimal #RRGGBB.</p>
+            }
+          </div>
+          <p class="field-hint">Vista previa de una tarjeta</p>
+          <div class="wb-color-preview" [style.background-color]="colorVistaPrevia()" [style.color]="textoColor(colorVistaPrevia())">
+            <strong>{{ lista.nombre }}</strong>
+            <small>Tarjeta de ejemplo · {{ colorVistaPrevia() }}</small>
+          </div>
+          @if (errorColor(); as error) {
+            <p class="form-error" role="alert">{{ error }}</p>
+          }
+          <button type="button" class="btn btn-secondary btn-sm" [disabled]="ocupado()" (click)="restablecerColor()">Restablecer blanco</button>
+        </div>
+        <div class="modal-actions">
+          <button type="button" class="btn btn-secondary" [disabled]="ocupado()" (click)="cerrarColorLista()">Cancelar</button>
+          <button type="button" class="btn btn-primary" [disabled]="!colorValido() || ocupado() || !puedeGestionar() || tablero.archivado" (click)="guardarColorLista()">
+            {{ ocupado() ? 'Guardando...' : 'Guardar color' }}
+          </button>
+        </div>
+      </div>
+    </div>
   }
 
   <!-- Límite de tarjetas -->
@@ -277,27 +520,36 @@
   <!-- Detalle de tarjeta -->
   @if (tarjetaAbierta(); as tarjeta) {
     <div class="overlay" (click)="cerrarTarjeta()">
-      <div class="modal xl" (click)="$event.stopPropagation()">
+      <div class="modal xl wb-detalle-modal" role="dialog" aria-modal="true" [attr.aria-label]="tarjeta.titulo" (click)="$event.stopPropagation()" (keydown.escape)="cerrarTarjeta()">
         <div class="modal-head">
           <div>
             <h2>{{ tarjeta.titulo }}</h2>
             <p class="muted">En la lista: {{ listaDeTarjeta(tarjeta)?.nombre }}</p>
+            @if(faseApi){<button type="button" class="btn btn-secondary btn-sm" [disabled]="ocupado()||cargandoTarjeta()||!puedeEditar()" (click)="cambiarCumplimiento(tarjeta)">{{completa(tarjeta)?'✓ Cumplida · Reabrir':'○ Marcar cumplida'}}</button>}
+            @if(completa(tarjeta)&&listaFinal()&&tarjeta.listaId!==listaFinal()?.id&&puedeEditar()){<button type="button" class="btn btn-secondary btn-sm" [disabled]="ocupado()||cargandoTarjeta()" (click)="enviarFinal(tarjeta)">Enviar a {{listaFinal()?.nombre}}</button>}
           </div>
-          <button type="button" class="icon-btn" (click)="cerrarTarjeta()">✕</button>
+          @if(faseApi&&puedeEditar()){<button type="button" class="btn btn-secondary btn-sm" [disabled]="ocupado()||cargandoTarjeta()" (click)="archivarTarjeta(tarjeta)">Archivar tarjeta</button>}
+          <button type="button" class="icon-btn" aria-label="Cerrar tarjeta" (click)="cerrarTarjeta()">✕</button>
         </div>
 
+        @if (cargandoTarjeta() && !ocupado() && (tarjeta.totalComentarios ?? 0)>tarjeta.comentarios.length) { <p class="muted" role="status">Actualizando comentarios…</p> }
         <div class="detail-layout">
           <div class="detail-main">
             <section class="detail-section">
               <div style="display:flex;justify-content:space-between;align-items:center">
-                <h3>Descripción</h3>
+                <h3>Información de la tarea</h3>
               </div>
               @if (puedeEditar()) {
-                <textarea
-                  [ngModel]="tarjeta.descripcion"
-                  (ngModelChange)="guardarDescripcion($event)"
-                  placeholder="Añade una descripción más detallada..."
-                ></textarea>
+                <div class="wb-editor">
+                  <div class="field"><label for="wb-titulo">Título</label>
+                    <input id="wb-titulo" class="input" maxlength="200" [ngModel]="tituloEdicion()" (ngModelChange)="tituloEdicion.set($event)" />
+                  </div>
+                  <div class="field"><label for="wb-descripcion">Descripción</label>
+                    <textarea id="wb-descripcion" class="input" rows="6" maxlength="5000" [ngModel]="descripcionEdicion()" (ngModelChange)="descripcionEdicion.set($event)" placeholder="Añade una descripción más detallada..."></textarea>
+                  </div>
+                  <small class="muted">{{ descripcionEdicion().length }}/5000 caracteres</small>
+                  <button type="button" class="btn btn-primary btn-sm" [disabled]="ocupado() || cargandoTarjeta() || !tituloEdicion().trim() || (tituloEdicion().trim() === tarjeta.titulo && descripcionEdicion() === tarjeta.descripcion)" (click)="guardarEdicionTarjeta()">Guardar cambios</button>
+                </div>
               } @else {
                 <p>{{ tarjeta.descripcion || 'Sin descripción.' }}</p>
               }
@@ -306,50 +558,63 @@
             <section class="detail-section">
               <h3>Lista de verificación</h3>
               @if (tarjeta.checklist.length) {
-                <div class="progress"><span [style.width.%]="progress(tarjeta)"></span></div>
+                <div class="progress" role="progressbar" aria-label="Progreso del checklist" [attr.aria-valuenow]="progress(tarjeta)" aria-valuemin="0" aria-valuemax="100"><span [style.width.%]="progress(tarjeta)"></span></div>
                 <p class="muted" style="margin-top:-0.35rem;margin-bottom:0.55rem">
                   {{ progress(tarjeta) }}% ({{ checklistDone(tarjeta) }}/{{ tarjeta.checklist.length }})
                 </p>
               }
+              @if (completa(tarjeta)) { <p class="wb-completa">✓ Tarjeta cumplida</p> }
+              @if (tarjeta.checklist.length) { <button type="button" class="btn btn-secondary btn-sm" (click)="ocultarCompletados.set(!ocultarCompletados())">{{ ocultarCompletados() ? 'Mostrar completadas' : 'Ocultar completadas' }}</button> }
               @for (item of tarjeta.checklist; track item.id) {
-                <label class="check-item" [class.done]="item.hecho">
-                  <input type="checkbox" [checked]="item.hecho" [disabled]="!puedeEditar()" (change)="toggleCheck(item.id)" />
-                  <span>{{ item.texto }}</span>
-                </label>
+                @if (!ocultarCompletados() || !item.hecho) {
+                  <div class="wb-check-row">
+                    <label class="check-item" [class.done]="item.hecho"><input type="checkbox" [checked]="item.hecho" [disabled]="!puedeEditar() || ocupado() || cargandoTarjeta()" (change)="toggleCheck(item.id)" /><span>{{ item.texto }}</span></label>
+                    @if (puedeEditar() && faseApi) {
+                      <button type="button" class="icon-btn" title="Editar subtarea" [disabled]="ocupado() || cargandoTarjeta()" (click)="editarCheck(item.id)">✎</button>
+                      <button type="button" class="icon-btn" title="Eliminar subtarea" [disabled]="ocupado() || cargandoTarjeta()" (click)="eliminarCheck(item.id)">✕</button>
+                    }
+                  </div>
+                }
               }
               @if (puedeEditar()) {
-                <div style="display:flex;gap:0.5rem;margin-top:0.5rem">
-                  <input class="input" placeholder="Nuevo elemento" [ngModel]="checklistText()" (ngModelChange)="checklistText.set($event)" (keydown.enter)="addCheck()" />
-                  <button type="button" class="btn btn-secondary btn-sm" (click)="addCheck()">+ Añadir</button>
+                <div class="field" style="margin-top:.6rem">
+                  <label for="wb-check-lote">Añadir una o varias subtareas</label>
+                  <textarea id="wb-check-lote" class="input" rows="4" [ngModel]="checklistText()" (ngModelChange)="checklistText.set($event)" placeholder="Pega una actividad por línea (también acepta viñetas)"></textarea>
+                  <p class="muted">{{ checklistLote().length }} subtareas · máximo 50 por lote y 300 caracteres por línea.</p>
+                  @if (checklistLote().length) { <ol class="wb-lote-preview">@for (texto of checklistLote(); track $index) { <li>{{ texto }}</li> }</ol> }
+                  <button type="button" class="btn btn-primary btn-sm" [disabled]="ocupado() || cargandoTarjeta() || !loteValido()" (click)="addCheck()">Añadir {{ checklistLote().length }} subtarea(s)</button>
                 </div>
               }
             </section>
 
             <section class="detail-section">
-              <h3>Comentarios</h3>
+              <div class="wb-section-heading"><h3>Comentarios ({{ tarjeta.totalComentarios ?? tarjeta.comentarios.length }})</h3>
+                <button type="button" class="btn btn-secondary btn-sm" [attr.aria-expanded]="!ocultarComentarios()" (click)="ocultarComentarios.set(!ocultarComentarios())">{{ ocultarComentarios() ? 'Mostrar comentarios' : 'Ocultar comentarios' }}</button></div>
               @if (puedeEditar()) {
-                <div style="display:flex;gap:0.5rem;margin-bottom:0.35rem">
-                  <input class="input" placeholder="Escribe un comentario..." [ngModel]="commentText()" (ngModelChange)="commentText.set($event)" />
-                  <button type="button" class="btn btn-primary btn-sm" (click)="addComment()">Comentar</button>
+                <div class="wb-comment-editor">
+                  <textarea class="input" aria-label="Nuevo comentario" rows="4" maxlength="2000" placeholder="Escribe un comentario..." [ngModel]="commentText()" (ngModelChange)="commentText.set($event)"></textarea>
+                  <button type="button" class="btn btn-primary btn-sm" [disabled]="ocupado() || cargandoTarjeta() || !commentText().trim()" (click)="addComment()">Comentar</button>
                 </div>
               }
+              @if (!ocultarComentarios()) {
               @for (c of tarjeta.comentarios; track c.id) {
                 @if (usuario(c.autorId); as autor) {
                   <div class="comment">
                     <app-avatar [user]="autor" />
                     <div class="comment-bubble">
                       <strong>{{ autor.nombre }} <span class="time">· {{ c.creadoEn | date:'short' }}</span></strong>
-                      <div>{{ c.texto }}</div>
+                      <div style="white-space:pre-wrap;overflow-wrap:anywhere">{{ c.texto }}</div>
                     </div>
                   </div>
                 }
+              }
               }
             </section>
           </div>
 
           <aside class="detail-side">
-            <div class="side-box">
-              <h4>Responsables</h4>
+            <div class="side-box" id="wb-seccion-miembros" tabindex="-1">
+              <h4>Responsables ({{ tarjeta.responsableIds.length }})</h4>
               <div class="wb-avatar-stack" style="margin-bottom:0.35rem">
                 @for (rid of tarjeta.responsableIds; track rid) {
                   @if (usuario(rid); as u) {
@@ -358,11 +623,12 @@
                 }
               </div>
               @if (puedeEditar()) {
-                <div style="display:grid;gap:0.35rem;margin-top:0.5rem">
+                <p class="muted">Selecciona entre los {{ miembrosActivos().length }} miembros del tablero.</p>
+                <div class="wb-responsables" style="display:grid;gap:0.35rem;margin-top:0.5rem">
                   @for (m of miembrosActivos(); track m.usuarioId) {
                     @if (usuario(m.usuarioId); as u) {
                       <label style="display:flex;align-items:center;gap:0.45rem;font-size:0.88rem">
-                        <input type="checkbox" [checked]="esResponsable(u.id)" (change)="alternarResponsable(u.id)" />
+                        <input type="checkbox" [checked]="esResponsable(u.id)" [disabled]="ocupado() || cargandoTarjeta()" (change)="alternarResponsable(u.id)" />
                         {{ u.nombre }}
                       </label>
                     }
@@ -377,33 +643,36 @@
               }
             </div>
 
-            <div class="side-box">
-              <h4>Fecha de vencimiento</h4>
-              @if (tarjeta.fechaVencimiento) {
-                <span class="due-pill" [style.background]="esVencida(tarjeta) ? '#fee2e2' : '#e0f2fe'" [style.color]="esVencida(tarjeta) ? '#dc2626' : '#0369a1'">
-                  {{ fechaLabel(tarjeta.fechaVencimiento) }}
-                  @if (esVencida(tarjeta)) { — Vencida }
-                </span>
-              } @else {
-                <span class="muted">Sin fecha</span>
-              }
+            <div class="side-box" id="wb-seccion-fechas" tabindex="-1">
+              <h4>Planificación y recordatorios</h4>
+              @if (tarjeta.fechaInicio) { <p class="muted">Inicio: {{ fechaLabel(tarjeta.fechaInicio) }}</p> }
+              @if (tarjeta.fechaVencimiento) { <p class="muted">Vence: {{ fechaLabel(tarjeta.fechaVencimiento) }} @if(esVencida(tarjeta)){ · Vencida }</p> }
+              @else { <p class="muted">Sin vencimiento</p> }
+              @if(tarjeta.recordatorioMinutos != null){ <p class="muted">Aviso: {{ tarjeta.recordatorioMinutos }} min antes</p> }
               @if (puedeEditar()) {
-                <input
-                  class="input"
-                  type="date"
-                  style="margin-top:0.55rem"
-                  [ngModel]="tarjeta.fechaVencimiento ?? ''"
-                  (ngModelChange)="cambiarFecha($event)"
-                />
+                <div class="wb-fecha-controls field">
+                  <label for="wb-inicio">Inicio (opcional)</label>
+                  <input id="wb-inicio" class="input" type="datetime-local" [ngModel]="inicioEdicion()" (ngModelChange)="inicioEdicion.set($event)" [disabled]="ocupado()||cargandoTarjeta()" />
+                  <label for="wb-vencimiento">Vencimiento (opcional)</label>
+                  <input id="wb-vencimiento" class="input" type="datetime-local" [ngModel]="vencimientoEdicion()" (ngModelChange)="vencimientoEdicion.set($event)" [disabled]="ocupado()||cargandoTarjeta()" />
+                  <label for="wb-aviso">Recordatorio</label>
+                  <select id="wb-aviso" class="input" [ngModel]="avisoEdicion()" (ngModelChange)="avisoEdicion.set($event)" [disabled]="ocupado()||cargandoTarjeta()">
+                    @for(op of opcionesAviso;track op.valor){<option [value]="op.valor">{{op.texto}}</option>}
+                  </select>
+                  <p class="muted">Hora local del dispositivo. Los avisos internos aparecen aquí; el correo se envía a responsables que lo habiliten en Mi perfil, si el servidor tiene correo configurado.</p>
+                  @if(errorFechas()){<p class="form-error" role="alert">{{errorFechas()}}</p>}
+                  <button type="button" class="btn btn-primary btn-sm" [disabled]="ocupado()||cargandoTarjeta()||!!errorFechas()" (click)="guardarPlanificacion()">Guardar planificación</button>
+                  <button type="button" class="btn btn-secondary btn-sm" [disabled]="ocupado()||cargandoTarjeta()" (click)="inicioEdicion.set('');vencimientoEdicion.set('');avisoEdicion.set('')">Limpiar fechas y aviso</button>
+                </div>
               }
             </div>
 
-            <div class="side-box">
+            <div class="side-box" id="wb-seccion-etiquetas" tabindex="-1">
               <h4>Etiquetas</h4>
               <div class="etiqueta-row">
                 @for (eid of tarjeta.etiquetaIds; track eid) {
                   @if (etiqueta(eid); as e) {
-                    <span class="etiqueta" [class]="e.color">{{ e.nombre }}</span>
+                    <span class="etiqueta" [class]="e.color" [style.background-color]="colorEtiqueta(e.color)" [style.color]="textoEtiqueta(e.color)">{{ e.nombre }}</span>
                   }
                 } @empty {
                   <span class="muted">Sin etiquetas</span>
@@ -413,18 +682,41 @@
                 <div style="display:grid;gap:0.35rem;margin-top:0.55rem">
                   @for (e of etiquetas(); track e.id) {
                     <label style="display:flex;align-items:center;gap:0.45rem;font-size:0.88rem">
-                      <input type="checkbox" [checked]="tieneEtiqueta(e.id)" (change)="alternarEtiqueta(e.id)" />
-                      <span class="etiqueta" [class]="e.color">{{ e.nombre }}</span>
+                      <input type="checkbox" [checked]="tieneEtiqueta(e.id)" [disabled]="ocupado() || cargandoTarjeta()" (change)="alternarEtiqueta(e.id)" />
+                      <span class="etiqueta" [class]="e.color" [style.background-color]="colorEtiqueta(e.color)" [style.color]="textoEtiqueta(e.color)">{{ e.nombre }}</span>
                     </label>
                   }
                 </div>
               }
             </div>
 
+            @if (puedeEditar() && faseApi) {
+              <details class="side-box">
+                <summary>Crear etiqueta</summary><div class="wb-side-controls">
+                <input class="input" maxlength="50" placeholder="Nombre de etiqueta" [ngModel]="etiquetaNuevaNombre()" (ngModelChange)="etiquetaNuevaNombre.set($event)" />
+                <div class="wb-etiqueta-paleta" role="group" aria-label="Colores de etiqueta">
+                  @for(c of paletaColores;track c){<button type="button" class="wb-color-opcion" [style.background-color]="c" [style.color]="textoEtiqueta(c)" [attr.aria-pressed]="etiquetaNuevaColor().toUpperCase()===c" [attr.aria-label]="'Elegir color '+c" [title]="c" [disabled]="ocupado()||cargandoTarjeta()" (click)="etiquetaNuevaColor.set(c)">@if(etiquetaNuevaColor().toUpperCase()===c){✓}</button>}
+                </div>
+                <div class="wb-color-personalizado">
+                  <input type="color" aria-label="Color de etiqueta personalizado" [ngModel]="colorEtiqueta(etiquetaNuevaColor()) || '#3B82F6'" (ngModelChange)="etiquetaNuevaColor.set($event)" />
+                  <input class="input" maxlength="7" aria-label="Código hexadecimal de etiqueta" [ngModel]="etiquetaNuevaColor()" (ngModelChange)="etiquetaNuevaColor.set($event)" />
+                </div>
+                @if(colorEtiqueta(etiquetaNuevaColor())) {<span class="etiqueta" style="width:fit-content" [style.background-color]="colorEtiqueta(etiquetaNuevaColor())" [style.color]="textoEtiqueta(etiquetaNuevaColor())">{{etiquetaNuevaNombre().trim() || 'Vista previa'}}</span>}
+                @else {<p class="form-error">Usa el formato #RRGGBB.</p>}
+                <button type="button" class="btn btn-secondary btn-sm" [disabled]="ocupado() || cargandoTarjeta() || !etiquetaNuevaNombre().trim() || !colorEtiqueta(etiquetaNuevaColor())" (click)="crearEtiquetaNueva()">Crear</button>
+                </div></details>
+              <details class="side-box" id="wb-seccion-copiar" tabindex="-1" [open]="seccionTarjeta() === 'copiar'">
+                <summary>Copiar tarjeta</summary><div class="wb-side-controls">
+                <input class="input" maxlength="200" aria-label="Título de copia" [ngModel]="copiarTitulo()" (ngModelChange)="copiarTitulo.set($event)" />
+                <select class="select" aria-label="Destino de copia" [ngModel]="copiarDestino()" (ngModelChange)="copiarDestino.set($event)">@for (l of listas(); track l.id) { <option [value]="l.id">{{ l.nombre }}</option> }</select>
+                <p class="muted">Conserva datos, responsables y etiquetas; reinicia subtareas. No copia comentarios.</p>
+                <button type="button" class="btn btn-secondary btn-sm" [disabled]="ocupado() || cargandoTarjeta() || !copiarTitulo().trim()" (click)="copiarTarjeta()">Copiar</button>
+                </div></details>
+            }
             @if (puedeEditar()) {
-              <div class="side-box">
+              <div class="side-box" id="wb-seccion-mover" tabindex="-1">
                 <h4>Mover a otra lista</h4>
-                <select class="select" [ngModel]="tarjeta.listaId" (ngModelChange)="moverTarjetaSelect($event)">
+                <select class="select" aria-label="Mover tarjeta a otra lista" [disabled]="ocupado() || cargandoTarjeta()" [ngModel]="tarjeta.listaId" (ngModelChange)="moverTarjetaSelect($event)">
                   @for (l of listas(); track l.id) {
                     <option [value]="l.id">{{ l.nombre }}</option>
                   }
@@ -446,17 +738,20 @@
           <button type="button" class="icon-btn" (click)="mostrarMiembros.set(false)">✕</button>
         </div>
 
-        @if (esAdmin() && !faseApi) {
+        @if (puedeGestionar()) {
           <h3 style="margin:0 0 0.55rem;font-size:0.95rem">Invitar a una persona</h3>
           <div class="members-invite">
-            <input class="input" placeholder="correo@ejemplo.com" [ngModel]="inviteEmail()" (ngModelChange)="inviteEmail.set($event)" />
-            <select class="select" [ngModel]="inviteRol()" (ngModelChange)="inviteRol.set($event)">
+            <input class="input" type="email" aria-label="Correo de la persona invitada" placeholder="correo@ejemplo.com" [ngModel]="inviteEmail()" (ngModelChange)="inviteEmail.set($event)" />
+            <select class="select" aria-label="Rol de la persona invitada" [ngModel]="inviteRol()" (ngModelChange)="inviteRol.set($event)">
               @for (r of roles; track r) {
                 <option [ngValue]="r">{{ rolLabel[r] }}</option>
               }
             </select>
-            <button type="button" class="btn btn-primary" (click)="invitar()">Invitar</button>
+            <button type="button" class="btn btn-primary" [disabled]="ocupado()||!inviteEmail().trim()" (click)="invitar()">Añadir registrado</button>
           </div>
+          @if(faseApi){<div style="display:flex;gap:.5rem;flex-wrap:wrap;margin:.5rem 0"><button class="btn btn-secondary" type="button" [disabled]="ocupado()||!inviteEmail().trim()" (click)="invitarCorreo()">Enviar invitación por correo</button><button class="btn btn-ghost" type="button" [disabled]="ocupado()" (click)="cargarInvitaciones()">Ver invitaciones pendientes</button></div><small>También sirve para personas sin cuenta. El acceso se concede después del registro, verificación y aceptación.</small>}
+          @if(inviteStatus()){<p role="status">{{inviteStatus()}}</p>}
+          @if(pendientesVisibles()){<div style="display:grid;gap:.4rem;margin:.5rem 0">@for(i of pendientesInvitacion();track i.id){<div class="member-row" style="flex-wrap:wrap;overflow-wrap:anywhere"><span>{{i.email}} · {{rolLabel[i.rol]}} · {{i.estado}} · {{i.venceEn|date:'short'}}</span>@if(i.estado==='pendiente'||i.estado==='fallida'){<button class="btn btn-ghost btn-sm" type="button" [disabled]="ocupado()" (click)="cancelarInvitacion(i.id)">Cancelar</button>}</div>}@empty{<p class="muted">Sin invitaciones pendientes.</p>}</div>}
           @if (inviteError()) {
             <div class="form-error" style="margin-bottom:0.85rem">{{ inviteError() }}</div>
           }
@@ -483,21 +778,21 @@
                 </div>
               </div>
               <div style="display:flex;align-items:center;gap:0.45rem;position:relative">
-                @if (esAdmin() && !m.pendiente) {
+                @if (puedeGestionar() && !m.pendiente) {
                   <button type="button" class="btn btn-secondary btn-sm" (click)="rolMenuUserId.set(rolMenuUserId() === u.id ? null : u.id)">
                     {{ rolLabel[m.rol] }} ▾
                   </button>
                   @if (rolMenuUserId() === u.id) {
                     <div class="role-menu" style="position:absolute;right:0;top:110%;z-index:5;width:280px">
                       @for (r of roles; track r) {
-                        <button type="button" class="role-option" [class.active]="m.rol === r" (click)="cambiarRol(u.id, r)">
+                        <button type="button" class="role-option" [class.active]="m.rol === r" [disabled]="ocupado()" (click)="cambiarRol(u.id, r)">
                           <strong>{{ rolLabel[r] }}</strong>
                           <span>{{ rolDesc[r] }}</span>
                         </button>
                       }
                     </div>
                   }
-                  <button type="button" class="icon-btn" title="Quitar" (click)="quitar(u.id)">✕</button>
+                  <button type="button" class="icon-btn" title="Quitar" [disabled]="ocupado()" (click)="quitar(u.id)">✕</button>
                 } @else {
                   <span class="role-badge" [class]="m.rol">{{ rolLabel[m.rol] }}</span>
                 }
@@ -513,6 +808,29 @@
     </div>
   }
 
+  @if (mostrarAvisos()) {
+    <div class="overlay" (click)="mostrarAvisos.set(false)">
+      <div class="modal wide" style="max-height:90dvh;overflow:auto" role="dialog" aria-label="Recordatorios del tablero" (click)="$event.stopPropagation()">
+        <div class="modal-head"><div><h2>Recordatorios</h2><p class="muted">Tarjetas pendientes cuyo momento de aviso ya llegó.</p></div><button type="button" class="icon-btn" aria-label="Cerrar" (click)="mostrarAvisos.set(false)">✕</button></div>
+        @for(t of avisos();track t.id){<button type="button" class="btn btn-secondary wb-agenda-item" (click)="mostrarAvisos.set(false);abrirTarjeta(t)"><span>{{t.titulo}} · {{listaDeTarjeta(t)?.nombre}}</span><span>{{fechaLabel(t.fechaVencimiento)}} · {{esVencida(t)?'Vencida':'Próxima'}}</span></button>} @empty {<p>No hay recordatorios activos.</p>}
+        <p class="muted">Se actualiza cada 15 segundos según los datos cargados del tablero. No envía notificaciones externas.</p>
+      </div>
+    </div>
+  }
+  <!-- Planificador local al tablero: agenda de vencimientos reales, sin servicios externos. -->
+  @if (mostrarPlanificador()) {
+    <div class="overlay" (click)="mostrarPlanificador.set(false)">
+      <div class="modal wide wb-detalle-modal" (click)="$event.stopPropagation()">
+        <div class="modal-head"><div><h2>Planificador</h2><p class="muted">Vencimientos del tablero, ordenados por fecha.</p></div><button type="button" class="icon-btn" (click)="mostrarPlanificador.set(false)">✕</button></div>
+        <div class="wb-color-cuerpo">
+          @for (t of agenda(); track t.id) {
+            <button type="button" class="btn btn-secondary wb-agenda-item" (click)="mostrarPlanificador.set(false); abrirTarjeta(t)"><span>{{ t.titulo }}<br/><small>{{ listaDeTarjeta(t)?.nombre }}</small></span><span>{{ fechaLabel(t.fechaVencimiento) }} · {{ completa(t) ? 'Completa' : esVencida(t) ? 'Vencida' : 'Pendiente' }}</span></button>
+          } @empty { <p class="muted">No hay tarjetas con fecha de vencimiento.</p> }
+        </div>
+      </div>
+    </div>
+  }
+
   <!-- Historial -->
   @if (mostrarHistorial()) {
     <div class="overlay" style="justify-content:flex-end;place-items:stretch;padding:0" (click)="mostrarHistorial.set(false)">
@@ -522,8 +840,11 @@
           <button type="button" class="icon-btn" (click)="mostrarHistorial.set(false)">✕</button>
         </div>
         <div class="history-body">
+          @if (cargandoHistorial()) { <p>Cargando historial...</p> }
+          @if (errorHistorial()) { <p>No se pudo consultar el historial.</p><button type="button" class="btn btn-secondary btn-sm" (click)="abrirHistorial()">Reintentar</button> }
+          @if (!cargandoHistorial() && !errorHistorial() && !historialTablero().length) { <p class="muted">Sin actividad registrada.</p> }
           @for (grupo of ['hoy','ayer','anteriores']; track grupo) {
-            @if (historialTablero().filter(h => h.grupo === grupo); as items) {
+            @if (eventosGrupo(grupo); as items) {
               @if (items.length) {
                 <div class="history-group">
                   <h4>{{ grupo === 'hoy' ? 'HOY' : grupo === 'ayer' ? 'AYER' : 'ANTERIORES' }}</h4>
@@ -533,7 +854,7 @@
                         <app-avatar [user]="actor" size="sm" />
                       }
                       <div>
-                        <p>{{ ev.texto }}</p>
+                        <p>{{ ev.actorNombre || usuario(ev.actorId)?.nombre || 'Usuario' }}: {{ ev.texto }}</p>
                         <div class="time">{{ ev.creadoEn | date:'d MMM y, h:mm a' }}</div>
                       </div>
                     </div>
