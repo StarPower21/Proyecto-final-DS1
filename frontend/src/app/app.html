@@ -1,0 +1,4 @@
+<router-outlet />
+@if (!store.sesion()) {
+  <app-accessibility-settings [invitado]="true" />
+}
