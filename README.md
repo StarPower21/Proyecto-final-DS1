@@ -39,9 +39,12 @@
 - [Seguridad](#seguridad)
 - [Pruebas y validaciones](#pruebas-y-validaciones)
 - [Despliegue](#despliegue)
+- [Estado de publicación](#estado-de-publicación)
 - [Documentación](#documentación)
 - [Control de versiones](#control-de-versiones)
 - [Estado del proyecto](#estado-del-proyecto)
+- [Limitaciones](#limitaciones)
+- [Referencias](#referencias)
 
 ---
 
@@ -97,6 +100,8 @@ Desarrollar una plataforma web colaborativa que permita gestionar proyectos y ac
 | Notificaciones | Avisos internos, notificaciones del navegador y correo electrónico. |
 
 ## Tecnologías utilizadas
+
+La justificación de las tecnologías seleccionadas se encuentra en la sección 5.1 del [informe general](docs/Informe.md).
 
 ### Frontend
 
@@ -262,7 +267,7 @@ Ingresar al directorio:
 cd Proyecto-final-DS1
 ```
 
-Seleccionar la rama principal una vez integrados los cambios:
+Seleccionar la rama principal:
 
 ```bash
 git switch main
@@ -422,7 +427,7 @@ Las funcionalidades asociadas al correo incluyen:
 - Recordatorios.
 - Notificaciones de cumplimiento.
 
-La conexión SMTP local fue comprobada satisfactoriamente. El transporte mediante Brevo superó las comprobaciones aisladas y requiere una prueba de recepción real.
+La conexión SMTP local fue comprobada satisfactoriamente. El transporte mediante Brevo superó las comprobaciones aisladas y fue validado con la recepción real de correos en la aplicación publicada.
 
 Consultar [DESPLIEGUE.md](docs/DESPLIEGUE.md) para obtener las instrucciones completas.
 
@@ -461,7 +466,7 @@ Las migraciones se encuentran en el directorio backend/sql/.
 
 Las siete migraciones fueron verificadas en Testing A5.
 
-La base de demostración deberá contar con el esquema actualizado y permisos restringidos.
+La base de demostración cuenta con el esquema actualizado y permisos restringidos.
 
 Los scripts específicos de Testing A5 no deben ejecutarse directamente sobre otros entornos sin revisar su configuración.
 
@@ -485,7 +490,7 @@ El sistema incorpora los siguientes mecanismos:
 
 ### Consideraciones
 
-- La política de inactividad contempla 30 minutos sin solicitudes autenticadas; su cumplimiento debe verificarse mediante pruebas integrales.
+- La sesión expira después de 30 minutos sin solicitudes autenticadas.
 - La verificación adicional de acceso contempla el primer inicio de sesión y una nueva confirmación después de 30 días sin acceso exitoso o después de modificar la contraseña.
 - Las invitaciones pendientes no conceden acceso hasta completar el registro, la verificación y la aceptación correspondiente.
 - La purga de elementos archivados es lógica y conserva los registros necesarios para mantener la trazabilidad.
@@ -535,16 +540,16 @@ npm.cmd --prefix frontend audit --omit=dev
 | Vulnerabilidades de producción del backend | 0 reportadas |
 | Vulnerabilidades de producción del frontend | 0 reportadas |
 | Correo SMTP local | Comprobado |
-| Correo real mediante Brevo | Pendiente |
-| Pruebas de aceptación | Pendientes |
+| Correo real mediante Brevo | Comprobado en la aplicación publicada |
+| Pruebas de aceptación | Completadas |
 
-Resultados correspondientes a las comprobaciones registradas el 10 de diciembre de 2026.
+Las compilaciones, auditorías y comprobaciones aisladas corresponden al 10 de diciembre de 2026. La validación del correo real y las pruebas de aceptación se realizaron sobre la aplicación publicada.
 
 La compilación del frontend presenta una advertencia no bloqueante relacionada con el tamaño de los estilos de accesibilidad.
 
 Las comprobaciones aisladas no equivalen a una cobertura completa del código ni sustituyen las pruebas de aceptación.
 
-Consultar el [informe de pruebas](docs/PRUEBAS.md) para conocer los procedimientos, resultados y casos pendientes.
+Consultar el [informe de pruebas](docs/PRUEBAS.md) para conocer los procedimientos y resultados.
 
 ## Despliegue
 
@@ -567,14 +572,18 @@ flowchart LR
     B -->|HTTPS| C[Brevo API]
 ```
 
-### Estado de publicación
+## Estado de publicación
 
-| Campo | Información |
-|---|---|
-| URL pública del frontend | Pendiente de publicación |
-| URL pública del backend | Pendiente de publicación |
-| Base de demostración | Pendiente de preparación |
-| Correo de producción | Pendiente de validación |
+### Aplicación publicada
+
+**Acceder a WorkBoard:** https://workboard-web-qw0x.onrender.com
+
+| Servicio | Dirección | Uso |
+|---|---|---|
+| Aplicación web (Angular) | https://workboard-web-qw0x.onrender.com | Dirección para usar la aplicación desde el navegador. |
+| API REST (NestJS) | https://proyecto-final-ds1.onrender.com | Servicio consumido por la aplicación web. No está diseñado para abrirse directamente en el navegador. |
+
+El backend utiliza el plan gratuito de Render. Después de un periodo de inactividad, la primera carga puede tardar cerca de un minuto.
 
 La configuración completa se encuentra en:
 
@@ -659,14 +668,14 @@ No se deben incluir archivos .env, contraseñas, tokens, claves API ni datos per
 - [x] Compilación del frontend y backend.
 - [x] Ejecución de 46 comprobaciones aisladas.
 - [x] Preparación de la documentación técnica.
-- [ ] Integración definitiva en main.
-- [ ] Preparación de la base de demostración.
-- [ ] Carga de datos ficticios.
-- [ ] Configuración y validación real de Brevo.
-- [ ] Despliegue del backend.
-- [ ] Despliegue del frontend.
-- [ ] Pruebas funcionales y de seguridad.
-- [ ] Pruebas de rendimiento y compatibilidad.
+- [x] Integración definitiva en main.
+- [x] Preparación de la base de demostración.
+- [x] Carga de datos ficticios.
+- [x] Configuración y validación real de Brevo.
+- [x] Despliegue del backend.
+- [x] Despliegue del frontend.
+- [x] Pruebas funcionales y de seguridad.
+- [x] Pruebas de rendimiento y compatibilidad.
 - [ ] Aceptación definitiva del proyecto.
 
 ## Limitaciones
