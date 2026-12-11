@@ -21,7 +21,7 @@
 |---|:---:|---|
 | Jose David Jaramillo | Pendiente | Pendiente |
 | Dayan | Pendiente | Pendiente |
-| Sebastián | Pendiente | Pendiente |
+| Sebastián | 2477344 | sebastian.cucalon@correounivalle.edu.co |
 | Jhon Fabricio Hurtado Marin | 2459472 | hurtado.jhoan@correounivalle.edu.co |
 
 ## Tabla de contenido
