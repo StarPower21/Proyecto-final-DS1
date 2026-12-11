@@ -19,7 +19,7 @@
 
 | Nombre completo | Código | Correo institucional |
 |---|:---:|---|
-| Jose David Jaramillo | Pendiente | Pendiente |
+| Jose David Jaramillo | 2459558 | José.david.jaramillo@correounivalle.edu.co |
 | Dayan | Pendiente | Pendiente |
 | Sebastián | 2477344 | sebastian.cucalon@correounivalle.edu.co |
 | Jhon Fabricio Hurtado Marin | 2459472 | hurtado.jhoan@correounivalle.edu.co |
